@@ -176,11 +176,27 @@ jobs:
           sed -i "s/versionName .*/versionName \"$VN\"/"    android/app/build.gradle
           grep -E "versionCode|versionName" android/app/build.gradle
 
+      # Maven Central rate-limits the shared GitHub runners (HTTP 429) often
+      # enough that one attempt is not worth trusting. Try three times.
       - name: Compile
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          n=1
+          while [ $n -le 3 ]; do
+            echo "=== Build attempt $n of 3 ==="
+            if ./gradlew assembleRelease --no-daemon; then
+              echo "Built on attempt $n."
+              exit 0
+            fi
+            if [ $n -lt 3 ]; then
+              echo "::warning::Attempt $n failed. This is usually Maven Central saying 'too many requests'. Waiting 60s."
+              sleep 60
+            fi
+            n=$((n+1))
+          done
+          echo "Three attempts all failed."
+          exit 1
 
       # Signing after the build, rather than wiring it into Gradle - fewer moving
       # parts, and the same result.
