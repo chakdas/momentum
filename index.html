@@ -306,6 +306,244 @@ input,select,textarea{width:100%;padding:13px 14px;border:1px solid var(--line);
 .daypick button{flex:1;padding:11px 0;border-radius:11px;border:1px solid var(--line);
  background:var(--card);font:inherit;font-size:12px;font-weight:700;color:var(--mut)}
 .daypick button.on{background:var(--g1);border-color:var(--g1);color:#fff}
+
+/* ==========================================================================
+   REDESIGN · December 2026
+   Dark by default, light skin on request. Mapped onto the existing class
+   names, so every screen changes at once. Three rules behind it:
+     1. containers are for things you tap, not for things you read
+     2. one number leads; everything else supports it
+     3. colour only ever means ahead / borderline / behind
+   ========================================================================== */
+:root{
+  --bg:#0A0C0B; --card:#121615; --surf2:#1A1F1D;
+  --line:rgba(255,255,255,.075); --line2:rgba(255,255,255,.14);
+  --ink:#F1F4F1; --mut:#848E89; --faint:#4E5753;
+  --g1:#5BE49B; --g2:#5BE49B; --g3:#45C586; --g4:#5BE49B; --g5:rgba(91,228,155,.22);
+  --mint:rgba(91,228,155,.12); --onAcc:#05291A;
+  --red:#F2756B; --redSoft:rgba(242,117,107,.13);
+  --amber:#F2B457; --amberSoft:rgba(242,180,87,.13);
+  --blue:#7FB4D8;
+  --sh:none;
+  color-scheme:dark;
+}
+:root[data-skin="light"]{
+  --bg:#FBFAF7; --card:#FFFFFF; --surf2:#F2F1EB;
+  --line:rgba(10,12,11,.085); --line2:rgba(10,12,11,.16);
+  --ink:#0E1210; --mut:#6B736D; --faint:#A2A9A4;
+  --g1:#0E7A4E; --g2:#0E7A4E; --g3:#17A36A; --g4:#17A36A; --g5:rgba(14,122,78,.18);
+  --mint:rgba(14,122,78,.09); --onAcc:#FFFFFF;
+  --red:#C2483C; --redSoft:rgba(194,72,60,.09);
+  --amber:#B07A1C; --amberSoft:rgba(176,122,28,.09);
+  --blue:#3F7FA6;
+  --sh:0 1px 3px rgba(21,32,27,.05);
+  color-scheme:light;
+}
+
+body{letter-spacing:-.014em}
+
+/* ---- labels, headings, the one big number ---- */
+.mic{font-size:10.5px;letter-spacing:.15em;color:var(--mut);font-weight:600}
+.big{font-size:54px;font-weight:600;letter-spacing:-.05em;line-height:.94}
+.sec{margin-top:26px}
+.sechead h2{font-size:14px;font-weight:600;letter-spacing:-.02em}
+.sechead .more{font-size:11.5px;color:var(--faint)}
+h3{font-size:20px;font-weight:600;letter-spacing:-.03em}
+
+/* ---- the de-boxing: lists lose their container, keep their dividers ---- */
+.list{background:transparent;border:0;border-radius:0;box-shadow:none;overflow:visible;
+  border-top:1px solid var(--line)}
+.row{padding:14px 2px;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:1px solid var(--line)}
+.nm b{font-size:13.5px;font-weight:500}
+.nm i{font-size:11.5px;color:var(--mut);margin-top:3px}
+.amt{font-size:13px;font-weight:600;letter-spacing:-.01em}
+.tile{width:34px;height:34px;border-radius:11px;font-size:15px;
+  background:var(--surf2)!important;color:var(--ink)}
+
+/* a card is still a card, just quieter */
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;
+  padding:17px;box-shadow:var(--sh)}
+.card .mic{color:var(--mut)}
+/* the old dark hero card becomes the accent surface */
+.card[style*="--g1"]{background:var(--card)!important;color:var(--ink)!important;
+  border:1px solid var(--line)!important}
+.card[style*="--g1"] .mic{color:var(--mut)!important}
+
+/* ---- top bar and tabs ---- */
+.hello b{font-size:15px;font-weight:600;letter-spacing:-.02em}
+.hello i{font-size:11.5px}
+.av{width:34px;height:34px;background:var(--surf2);color:var(--ink);
+  border:1px solid var(--line);font-size:13px;font-weight:600}
+.iconbtn{width:32px;height:32px;border-radius:11px;background:var(--card);
+  border:1px solid var(--line);color:var(--mut)}
+.maintabs{background:transparent;border-radius:0;padding:0;margin-top:20px;
+  gap:24px;border-bottom:1px solid var(--line)}
+.maintabs button{flex:0 0 auto;padding:0 0 11px;border-radius:0;font-size:13.5px;
+  font-weight:600;color:var(--faint);border-bottom:1.5px solid transparent;margin-bottom:-1px}
+.maintabs button.on{background:transparent;color:var(--ink);box-shadow:none;
+  border-bottom-color:var(--g1)}
+
+/* ---- pills, chips, buttons ---- */
+.subs button{border-radius:10px;padding:8px 13px;font-size:12px;font-weight:500;
+  background:var(--surf2);border-color:transparent;color:var(--mut)}
+.subs button.on{background:var(--ink);color:var(--bg);border-color:transparent}
+.chip{border-radius:12px;padding:10px 13px;font-size:12px;font-weight:500;
+  background:var(--card);border:1px solid var(--line);color:var(--ink)}
+.chip.on{background:var(--g1);color:var(--onAcc);border-color:transparent;font-weight:600}
+.go{border-radius:14px;padding:14px;font-size:14px;font-weight:600;
+  background:var(--g1);color:var(--onAcc)}
+.go.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.go.red{background:var(--redSoft);color:var(--red)}
+
+/* ---- meters ---- */
+.bar{height:3px;background:var(--line2);border-radius:2px;margin-top:9px}
+.bar i{background:var(--g1)}
+
+/* ---- notices, flattened ---- */
+.ban{background:var(--card);border:1px solid var(--line);color:var(--mut);
+  border-radius:16px;font-size:12.5px;line-height:1.6}
+.ban b{color:var(--ink)}
+.ban.plain{background:var(--card);border-color:var(--line);color:var(--mut)}
+.ban.warn{background:var(--redSoft);border-color:transparent;color:var(--red)}
+.ban.warn b{color:var(--red)}
+.ban.amber{background:var(--amberSoft);border-color:transparent;color:var(--amber)}
+.ban.amber b{color:var(--amber)}
+
+/* ---- the question card ---- */
+.ask{background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:18px}
+.ask .q{font-size:14.5px;font-weight:500}
+.yes{background:var(--g1);color:var(--onAcc)}
+.no,.later{background:var(--surf2);color:var(--ink)}
+
+/* ---- day cards, meals ---- */
+.day,.meal{background:var(--card);border-color:var(--line);border-radius:18px}
+.dh{background:transparent;border-bottom:1px solid var(--line)}
+.dh b{font-size:13px;font-weight:600}
+.dh .t{font-size:16px;font-weight:600}
+.cl{border-bottom-color:var(--line)}
+.mh b{font-size:13.5px;font-weight:600}
+.mh .k{font-size:14px;font-weight:600}
+.mh .add{background:var(--surf2);border-color:var(--line);color:var(--mut)}
+.fi{border-top-color:var(--line)}
+.x{background:var(--surf2);color:var(--mut)}
+
+/* ---- the dock ---- */
+nav{background:var(--bg);border-top:1px solid var(--line);backdrop-filter:none}
+nav button{color:var(--faint);font-size:9.5px;font-weight:500}
+nav button.on{color:var(--ink)}
+nav button.on .g{color:var(--g1)}
+.fab{background:var(--g1);color:var(--onAcc);box-shadow:none;font-weight:500}
+
+/* ---- sheets and fields ---- */
+.sheet{background:rgba(0,0,0,.6)}
+.sbox{background:var(--bg);border-radius:26px 26px 0 0;border-top:1px solid var(--line)}
+.grab{background:var(--line2)}
+input,select,textarea{background:var(--card);border:1px solid var(--line);color:var(--ink);
+  border-radius:13px}
+input::placeholder,textarea::placeholder{color:var(--faint)}
+.qbar{background:var(--card);border-color:var(--line);border-radius:15px}
+.qbar input{background:none;color:var(--ink)}
+.qbar input::placeholder{color:var(--faint)}
+.qgo{background:var(--g1);color:var(--onAcc)}
+.qi{color:var(--mut)}
+
+/* ---- chat ---- */
+.bub.me{background:var(--g1);color:var(--onAcc)}
+.bub.them{background:var(--card);border-color:var(--line);color:var(--ink)}
+.didit{border-top-color:var(--line)}
+.typing span{background:var(--faint)}
+
+/* ---- streaks, stats ---- */
+.strk{background:var(--card);border-color:var(--line);border-radius:16px}
+.strk b{font-size:20px;font-weight:600}
+.trio .v,.pair .card .v{font-weight:600}
+
+/* ---- things added earlier, brought into the new skin ---- */
+.acell{background:var(--surf2);color:var(--mut)}
+.acell.pic{background:var(--g1);color:var(--onAcc)}
+.acell.lite{background:var(--g5);color:var(--ink)}
+.glasses i{background:var(--surf2)}
+.glasses i.on{background:var(--g1)}
+.glasses i.half{background:linear-gradient(to top,var(--g1) 50%,var(--surf2) 50%)}
+.wbars i{background:var(--g1)}
+.srchbar{background:var(--card);border-color:var(--line);border-radius:15px}
+.srchbar input{color:var(--ink)}
+.updoc{background:var(--g1);color:var(--onAcc)}
+.dcard{background:var(--card);border-color:var(--line);border-radius:16px}
+.dcard .dth{background:var(--surf2)}
+.dcard b{font-weight:500;font-size:12.5px}
+.dp{border-color:var(--line)}
+.dp.on{border-color:var(--g1);background:var(--mint)}
+.bigav{background:var(--surf2);color:var(--ink);border:1px solid var(--line);
+  font-weight:600;box-shadow:none}
+.tbox{border-color:var(--line2)}
+.tbox.yes{background:var(--g1);border-color:var(--g1);color:var(--onAcc)}
+.tbox.no{border-color:var(--red);color:var(--red)}
+.daypick button{background:var(--card);border-color:var(--line);color:var(--mut)}
+.daypick button.on{background:var(--g1);border-color:var(--g1);color:var(--onAcc)}
+.spark i{background:var(--g5)}
+.spark i.hi{background:var(--g1)}
+.spark i.no{background:var(--line2)}
+
+/* ---- the sentence that sits above a number ---- */
+.said{font-size:15px;line-height:1.5;letter-spacing:-.018em;margin-top:15px;max-width:31ch}
+.said b{font-weight:600}
+.said em{font-style:normal;color:var(--mut)}
+.kick{font-size:10.5px;font-weight:600;letter-spacing:.15em;text-transform:uppercase;color:var(--mut)}
+.unit{font-size:14px;font-weight:500;color:var(--mut);letter-spacing:-.01em;margin-left:8px}
+.statline{display:flex;align-items:center;gap:13px;padding:13px 2px;border-top:1px solid var(--line)}
+.statline:last-child{border-bottom:1px solid var(--line)}
+.statline .pip{width:6px;height:6px;border-radius:50%;flex:none}
+.statline .nm{flex:1;min-width:0}
+.statline .vl{font-size:13px;font-weight:600;flex:none;letter-spacing:-.01em}
+.rule{height:1px;background:var(--line);margin:24px 0}
+
+
+/* ---- the actual de-boxing --------------------------------------------
+   A full-width card was never an affordance - it was a frame around text.
+   Those go flat, and sections are told apart by a hairline and space.
+   Small tiles inside .pair / .trio / grids keep their surface, because
+   there the box IS the thing you press.                                   */
+.sec{margin-top:0;padding-top:22px;border-top:1px solid var(--line)}
+.sec:first-of-type,.wrap>.sec:first-child{border-top:0;padding-top:20px}
+.sec>.card{background:transparent;border:0;border-radius:0;padding:0;box-shadow:none}
+.sec>.card+.card{margin-top:18px}
+.sec>.list{border-top:0}
+.sec>.list>.row:first-child{padding-top:4px}
+.sec>.list>.row:last-child{border-bottom:0;padding-bottom:4px}
+/* notices keep a surface - they are interruptions, they should look like one */
+.sec>.ban,.ban{border-radius:14px}
+/* the ask card and day/meal cards stay as surfaces */
+.sec>.ask,.sec>.day,.sec>.meal{background:var(--card);border:1px solid var(--line);
+  border-radius:18px;padding:16px}
+.sec>.day,.sec>.meal{padding:0}
+/* quieter search bar */
+.qbar{background:transparent;border:1px solid var(--line)}
+.qgo{width:36px;height:36px;font-size:15px}
+/* give the dock room so the + never sits on top of a number */
+body{padding-bottom:124px}
+
+/* ---- the weight line: evidence, not a hero ---- */
+.sparkline{display:block;width:100%;height:46px;margin-top:18px}
+.sparkline polyline{stroke:var(--g1)}
+.sparkends{display:flex;justify-content:space-between;font-size:11px;color:var(--faint);margin-top:7px}
+/* ---- streak tiles join the new language ---- */
+.strk{background:var(--card)!important;border:1px solid var(--line)!important;color:var(--ink)!important}
+.strk b{color:var(--ink)}
+.strk .fl{opacity:.9}
+.strk .pips span,.pips span{background:var(--line2)}
+.strk.live{border-color:var(--g1)!important}
+.strk.live b{color:var(--g1)}
+/* ---- keep the + clear of the last line of content ---- */
+body{padding-bottom:152px}
+
+/* the old streak tile painted itself dark green and set white text on it;
+   now that the tile is a plain surface, that text has to come back */
+.strk.live i,.strk i{color:var(--mut)!important}
+.strk.live .pips span{background:var(--line2)!important}
+.strk.live .pips span.y{background:var(--g1)!important}
+.strk .pips span.y{background:var(--g1)}
 </style>
 </head>
 <body>
@@ -3422,30 +3660,47 @@ function freedomCard(){
    '<div style="font-size:12px;color:var(--mut);margin-top:5px;line-height:1.5">'+
    R(owed)+' owed. Once I can see what a day on the bike actually earns you, I can count '+
    'the days to the end of it.</div></div></div>';
- return '<div class="sec"><div class="card" onclick="freedomSheet()" '+
-  'style="background:'+(dl.cashOut!=null?'#7C2D26':'var(--g1)')+';color:#fff;border-color:transparent">'+
-  '<div class="mic" style="color:rgba(255,255,255,.6)">Riding days to go</div>'+
-  '<div class="big" style="margin-top:5px">'+N(dl.days)+'</div>'+
-  '<div style="font-size:12.5px;opacity:.86;margin-top:9px;line-height:1.65">'+
-  '<b>'+R(dl.need)+'</b> still to come off the bike, on top of your salary.<br>'+
-  R(owed)+' owed across '+liveDebts().length+' loan'+(liveDebts().length===1?'':'s')+'. '+
-  'At '+dl.pace+' days a month that is <b>'+esc(dl.date)+'</b>.'+
-  (dl.sure?'':' <span style="opacity:.7">(from '+dl.logged+' logged days \u2014 it will settle)</span>')+
-  (dl.cashOut!=null?'<br><b>At this pace you run out of money in month '+dl.cashOut+'.</b> '+
-    'You need '+minPace()+' days a month to cover the instalments.':'')+
-  '</div>'+
-  (tb.gross?'<div style="margin-top:13px;padding:12px 14px;background:rgba(255,255,255,.14);'+
-    'border-radius:12px;font-size:12.5px;line-height:1.6">'+
-    '<b>Today, exactly</b><br>'+
-    tb.rows.map(function(r){return r.icon+' '+esc(r.name)+' '+R(r.amount);}).join('<br>')+
-    (tb.fuel?'<br>\u26FD petrol \u2212'+R(tb.fuel):'')+
-    '<br><b>'+R(tb.net)+' off the '+R(dl.need+tb.net)+
-    (mv&&mv.days?' \u2014 '+mv.days+' day'+(mv.days===1?'':'s')+' gone':'')+'</b></div>'
-   :'<div style="margin-top:13px;padding:11px 13px;background:rgba(255,255,255,.1);'+
-    'border-radius:12px;font-size:12.5px;line-height:1.5;opacity:.85">'+
-    'Nothing logged today yet. Every rupee you log comes straight off the '+R(dl.need)+
-    '.</div>')+
-  '</div></div>';
+ /* The hero: label, one number, one sentence, then the evidence. No box -
+    a box here would make it compete with everything under it. */
+ var hot=(dl.cashOut!=null);
+ var h='<div class="sec" onclick="freedomSheet()">'+
+  '<div class="kick">Riding days to go</div>'+
+  '<div class="big" style="margin-top:12px">'+N(dl.days)+
+   '<span class="unit">'+esc(dl.date)+'</span></div>'+
+  '<div class="said"><b>'+R(dl.need)+'</b> still to come off the bike, on top of your salary. '+
+   '<em>'+R(owed)+' owed across '+liveDebts().length+' loan'+(liveDebts().length===1?'':'s')+
+   ', at '+dl.pace+' riding days a month.</em></div>';
+
+ if(hot)
+  h+='<div class="ban warn" style="margin-top:14px"><span class="ic">▲</span><div>'+
+   'At this pace the money runs out in <b>month '+dl.cashOut+'</b>. '+
+   'You need <b>'+minPace()+' days a month</b> just to cover the instalments.</div></div>';
+ else if(!dl.sure)
+  h+='<div style="font-size:11.5px;color:var(--faint);margin-top:11px">'+
+   'Worked out from '+dl.logged+' logged days — it will settle as you log more.</div>';
+
+ h+='<div class="rule"></div>';
+
+ if(tb.gross){
+  h+='<div class="kick">Today, exactly</div><div class="list" style="margin-top:11px">';
+  tb.rows.forEach(function(r){
+   h+='<div class="row"><div class="tile">'+r.icon+'</div>'+
+    '<div class="nm"><b>'+esc(r.name)+'</b></div>'+
+    '<div class="amt grn">'+R(r.amount)+'</div></div>';
+  });
+  if(tb.fuel)
+   h+='<div class="row"><div class="tile">⛽</div>'+
+    '<div class="nm"><b>Petrol</b></div>'+
+    '<div class="amt red">−'+R(tb.fuel)+'</div></div>';
+  h+='<div class="row"><div class="nm"><b>Off the '+R(dl.need+tb.net)+'</b>'+
+   (mv&&mv.days?'<i>'+mv.days+' day'+(mv.days===1?'':'s')+' gone</i>':'')+'</div>'+
+   '<div class="amt" style="color:var(--g1)">'+R(tb.net)+'</div></div>';
+  h+='</div>';
+ }else{
+  h+='<div style="font-size:12.5px;color:var(--mut);line-height:1.6">'+
+   'Nothing logged today. Every rupee you log comes straight off the '+R(dl.need)+'.</div>';
+ }
+ return h+'</div>';
 }
 
 function freedomSheet(){
@@ -4458,7 +4713,7 @@ function runActions(list,thumb){
 }
 
 /* ===== self test: turns guesswork into facts ===== */
-var APP_VERSION='2026-11-19b';
+var APP_VERSION='2026-12-01a';
 function diagSheet(){
  openSheet('<div class="grab"></div><h3>Self test</h3>'+
   '<div style="font-size:12.5px;color:var(--mut);margin-top:4px">'+
@@ -4491,7 +4746,7 @@ function copyDiag(){
 }
 function runDiag(){
  DIAG=[];
- diagLine('App version',APP_VERSION==='2026-11-19b'?'ok':'warn',APP_VERSION);
+ diagLine('App version',APP_VERSION==='2026-12-01a'?'ok':'warn',APP_VERSION);
  var where=location.hostname||'local file';
  diagLine('Running from',blocked()?'no':'ok',
   blocked()?where+' \u2014 inside Claude, outside calls are blocked here':where);
@@ -5622,6 +5877,8 @@ function mePage(){
   mrow("personalSheet()",'👤','Personal details',
        esc([P.dob?'born '+P.dob:'',P.blood||''].filter(Boolean).join(' · ')||'name, date of birth, blood group'))+
   mrow("go('bike')",'🏍','My bike',(D.fuel&&D.fuel.length?'petrol, mileage and running cost':'petrol and mileage'))+
+  mrow("skinSheet()",'\u25D1','How it looks',
+       (skinNow()==='dark'?'Dark':skinNow()==='light'?'Light':'Follows the phone'))+
   mrow("backupSheet()",'⬇','Backup','finance · health · documents')+
   '</div></div>';
 
@@ -6183,6 +6440,36 @@ function snoozeNative(taskId){
   toast('Back in 30 minutes');
  }catch(e){}
 }
+/* ===== skin ===== */
+function skinNow(){return (D.settings&&D.settings.skin)||'dark';}
+function applySkin(){
+ var k=skinNow();
+ if(k==='auto'){
+  var lite=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches;
+  k=lite?'light':'dark';
+ }
+ document.documentElement.setAttribute('data-skin',k);
+ var m=document.querySelector('meta[name="theme-color"]');
+ if(m)m.setAttribute('content',k==='light'?'#FBFAF7':'#0A0C0B');
+}
+function setSkin(k){mark();D.settings.skin=k;save();applySkin();draw();}
+function skinSheet(){
+ var k=skinNow();
+ function opt(id,name,sub){
+  return '<div class="row" onclick="setSkin(\''+id+'\');closeSheet()">'+
+   '<div class="tile">'+(id==='dark'?'◑':id==='light'?'☀':'◐')+'</div>'+
+   '<div class="nm"><b>'+name+'</b><i>'+sub+'</i></div>'+
+   '<div class="amt">'+(k===id?'✓':'')+'</div></div>';
+ }
+ openSheet('<div class="grab"></div><h3>How it looks</h3>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:4px;line-height:1.6">'+
+   'Dark is the default — you mostly open this at night, after riding.</div>'+
+  '<div class="list" style="margin-top:16px">'+
+   opt('dark','Dark','easier on the eyes after dark')+
+   opt('light','Light','better in sunlight')+
+   opt('auto','Follow the phone','whatever Android is set to')+
+  '</div><button class="go" onclick="closeSheet()">Done</button>');
+}
 function healthHome(){
  var d=today(),H=D.health;
  var ate=eaten(d),burn=burned(d),target=eatTarget(),left=target-ate+burn;
@@ -6192,20 +6479,16 @@ function healthHome(){
 
  var SEN=healthSentence(),togo=Math.max(0,w-H.weightTarget);
  h+='<div class="sec" style="padding-bottom:2px">'+
-  '<div style="font-size:19px;font-weight:800;line-height:1.3;letter-spacing:-.028em">'+
-   esc(SEN.big)+'</div>'+
-  (SEN.small?'<div style="font-size:12.5px;color:var(--mut);margin-top:5px;line-height:1.55">'+
-   esc(SEN.small)+'</div>':'')+'</div>';
+  '<div class="said" style="margin-top:0"><b>'+esc(SEN.big)+'</b>'+
+   (SEN.small?' <em>'+esc(SEN.small)+'</em>':'')+'</div></div>';
 
  var tail0=weightSeries(14);
- h+='<div class="sec"><div class="card" onclick="askWeight()">'+
-  '<div class="mic">Weight</div>'+
-  '<div style="margin-top:3px"><span style="font-size:44px;font-weight:800;letter-spacing:-.045em;'+
-   'line-height:1">'+w+'</span>'+
-   '<span style="font-size:13px;color:var(--mut);font-weight:600;margin-left:6px">kg'+
-   (togo?' · '+togo.toFixed(1)+' to go':'')+'</span></div>'+
+ h+='<div class="sec" onclick="askWeight()">'+
+  '<div class="kick">Weight</div>'+
+  '<div class="big" style="margin-top:12px">'+w+
+   '<span class="unit">kg'+(togo?' · '+togo.toFixed(1)+' to go':'')+'</span></div>'+
   (tail0.length>1?spark(tail0.map(function(x){return x.w;})):'')+
-  '</div></div>';
+  '</div>';
 
  h+=leftLines();
 
@@ -6290,10 +6573,10 @@ function spark(vals){
  var max=Math.max.apply(null,vals),min=Math.min.apply(null,vals),rg=Math.max(0.5,max-min);
  var pts=vals.map(function(v,i){return (i/(vals.length-1)*280).toFixed(1)+','+
   (84-(v-min)/rg*64-10).toFixed(1);}).join(' ');
- return '<svg viewBox="0 0 280 90" style="width:100%"><polyline points="'+pts+
+ return '<svg viewBox="0 0 280 90" class="sparkline" preserveAspectRatio="none"><polyline points="'+pts+
   '" fill="none" stroke="var(--g2)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>'+
-  '<text x="0" y="12" font-size="10" fill="#7E8A84">'+max+' kg</text>'+
-  '<text x="243" y="88" font-size="10" fill="#7E8A84">'+vals[vals.length-1]+' kg</text></svg>';
+  '</svg>'+
+  '<div class="sparkends"><span>'+max+' kg</span><span>'+vals[vals.length-1]+' kg</span></div>';
 }
 function foodPage(){
  var d=FDAY||today(),ate=eaten(d),target=eatTarget();
@@ -7630,6 +7913,10 @@ function remCheck(){
  }
 }
 setInterval(remCheck,60000);
+if(window.matchMedia){
+ try{window.matchMedia('(prefers-color-scheme: light)')
+   .addEventListener('change',function(){if(skinNow()==='auto')applySkin();});}catch(e){}
+}
 if(navigator.serviceWorker){
  navigator.serviceWorker.addEventListener('message',function(e){
   var m=e.data||{};
@@ -7741,6 +8028,7 @@ if('serviceWorker' in navigator&&!blocked()&&
  window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});
 
 if(isNative())setTimeout(nativeReady,300);
+applySkin();
 readTaskLink();
 paintNav();draw();
 </script>
