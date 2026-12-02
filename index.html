@@ -4713,7 +4713,7 @@ function runActions(list,thumb){
 }
 
 /* ===== self test: turns guesswork into facts ===== */
-var APP_VERSION='2026-12-01a';
+var APP_VERSION='2026-12-02a';
 function diagSheet(){
  openSheet('<div class="grab"></div><h3>Self test</h3>'+
   '<div style="font-size:12.5px;color:var(--mut);margin-top:4px">'+
@@ -4746,7 +4746,7 @@ function copyDiag(){
 }
 function runDiag(){
  DIAG=[];
- diagLine('App version',APP_VERSION==='2026-12-01a'?'ok':'warn',APP_VERSION);
+ diagLine('App version',APP_VERSION==='2026-12-02a'?'ok':'warn',APP_VERSION);
  var where=location.hostname||'local file';
  diagLine('Running from',blocked()?'no':'ok',
   blocked()?where+' \u2014 inside Claude, outside calls are blocked here':where);
@@ -7724,19 +7724,30 @@ function backupFile(which){
   var body=JSON.stringify(backupPart(which));
   var blob=new Blob([body],{type:'application/json'});
   var name='momentum-'+which+'-'+today()+'.json';
-  var f=new File([blob],name,{type:'application/json'});
-  if(navigator.canShare&&navigator.canShare({files:[f]})){
-   navigator.share({files:[f],title:name}).then(function(){
-    D.settings.backedUp=today();save();closeSheet();
-    toast('Saved \u2014 '+Math.round(body.length/1024)+' KB.');}).catch(function(){});
+  var kb=Math.round(body.length/1024);
+  /* Android often says it can share a .json and then refuses. If the share
+     fails for any reason other than you closing it, download the file instead
+     rather than leaving you with nothing. */
+  function done(){D.settings.backedUp=today();save();closeSheet();toast('Saved \u2014 '+kb+' KB.');}
+  function download(){
+   try{
+    var a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);a.download=name;a.rel='noopener';
+    document.body.appendChild(a);a.click();
+    setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},1500);
+    done();
+   }catch(e2){toast('Could not save the file \u2014 use Copy my data instead.');}
+  }
+  var f=null;
+  try{f=new File([blob],name,{type:'application/json'});}catch(e1){}
+  if(f&&navigator.canShare&&navigator.share&&navigator.canShare({files:[f]})){
+   navigator.share({files:[f],title:name}).then(done).catch(function(err){
+    if(err&&(err.name==='AbortError'||err.name==='NotAllowedError'))return; /* you closed it */
+    download();
+   });
    return;
   }
-  var a=document.createElement('a');
-  a.href=URL.createObjectURL(blob);a.download=name;
-  document.body.appendChild(a);a.click();
-  setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},800);
-  D.settings.backedUp=today();save();closeSheet();
-  toast('Saved \u2014 '+Math.round(body.length/1024)+' KB.');
+  download();
  }catch(e){toast('Could not make the file \u2014 use Copy my data instead.');}
 }
 function exportData(){
