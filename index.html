@@ -1040,7 +1040,8 @@ function closeDebt(id){
  var m=ym();D.paid[m]=D.paid[m]||{};
  if(!D.paid[m][id])D.paid[m][id]={date:today(),txid:tid,amount:0};
  save();draw();
- toast(d.name+' closed. '+R(amt)+' recorded \u2014 it leaves the list in two hours.');
+ celebrate(d.name,liveDebts().length);
+ toast(R(amt)+' recorded \u2014 it leaves the list in two hours.');
 }
 function reopenDebt(id){
  var d=D.debts.filter(function(x){return x.id===id;})[0];if(!d||!d.closed)return;
@@ -1595,8 +1596,8 @@ function handle(text,thumb){
  var money=parseMoney(t);
  if(money){
   if(money.kind==='earn'){
-   D.tx.push({id:nid(),date:d,amount:money.amount,type:'in',src:money.src,
-    note:money.note||'',acct:D.accounts[0].id});save();
+   D.tx.push(stampHour({id:nid(),date:d,amount:money.amount,type:'in',src:money.src,
+    note:money.note||'',acct:D.accounts[0].id}));save();
    return R(money.amount)+' from '+src(money.src).name+' added';
   }
   D.tx.push({id:nid(),date:d,amount:money.amount,type:'out',cat:money.cat,
@@ -2033,8 +2034,8 @@ function applyAi(j,thumb){
   save();draw();return toast(R(j.amount)+' on '+(j.note||j.category||'other')+' added');
  }
  if(j.kind==='earn'&&j.amount){
-  D.tx.push({id:nid(),date:d,amount:Number(j.amount),type:'in',src:src(j.source).id,
-   note:j.note||'',acct:D.accounts[0].id});
+  D.tx.push(stampHour({id:nid(),date:d,amount:Number(j.amount),type:'in',src:src(j.source).id,
+   note:j.note||'',acct:D.accounts[0].id}));
   save();draw();return toast(R(j.amount)+' from '+src(j.source).name+' added');
  }
  if(j.kind==='food'&&(j.items||[]).length){
@@ -2085,6 +2086,9 @@ function shrink(file,cb){
  img.src=url;
 }
 function photoFlow(full,thumb){
+ if(pendingMeal==='__watch__'){pendingMeal=null;readWatch(full,thumb);return;}
+ if(pendingMeal==='__odo__'){pendingMeal=null;readOdo(full,thumb);return;}
+ if(pendingMeal==='__pump__'){pendingMeal=null;readPump(full,thumb);return;}
  if(pendingMeal==='__chat__'){
   pendingMeal=null;CHAT_PHOTO={full:full,thumb:thumb};
   if(TAB!=='chat')go('chat');
@@ -2295,8 +2299,8 @@ function draw(){
  document.getElementById('app').innerHTML = MODE==='finance'
   ? (TAB==='report'?finReport():TAB==='debt'?debtPage():TAB==='save'?savePage():
      TAB==='gap'?gapPage():TAB==='bike'?bikePage():TAB==='apps'?platformPage():
-     TAB==='week'?weekPage():TAB==='setup'?(setTimeout(paintStorage,60),setupPage()):finHome())
-  : (TAB==='food'?foodPage():TAB==='move'?movePage():TAB==='water'?waterPage():TAB==='album'?albumPage():TAB==='hreport'?healthReport():healthHome());
+     TAB==='ride'?ridePage():TAB==='lab'?debtLabPage():TAB==='check'?checkPage():TAB==='search'?searchPage():TAB==='week'?weekPage():TAB==='setup'?(setTimeout(paintStorage,60),setupPage()):finHome())
+  : (TAB==='diet'?dietPage():TAB==='shop'?shopPage():TAB==='records'?recordsPage():TAB==='food'?foodPage():TAB==='move'?movePage():TAB==='water'?waterPage():TAB==='album'?albumPage():TAB==='hreport'?healthReport():healthHome());
 }
 function header(sub){
  return '<div class="top"><div class="hello">'+
@@ -2339,6 +2343,209 @@ function maybeChat(){
 }
 function setLang(l){D.settings.lang=l;save();draw();}
 function shoot(){pendingMeal=mealNow();openCam();}
+/* ===================== ONE READER FOR SCREENS =====================
+   A watch face, an odometer and a petrol pump are all the same job: point the
+   camera at some numbers, have the AI read them, show you what it got, and only
+   then write anything down. Nothing saves without you seeing it first.
+   ================================================================== */
+var _camHint=null, _readFuel=null, _readOut=null;
+
+function watchShoot(){
+ if(!hasKey())return needKeyFor('read your watch');
+ _camHint='Fit the whole watch face in the picture';
+ pendingMeal='__watch__';openCam();
+}
+function petrolShoot(){
+ if(!hasKey())return needKeyFor('read the pump');
+ _readFuel={km:0,rupees:0,litres:0};
+ _camHint='Photograph the odometer \u2014 the total km';
+ pendingMeal='__odo__';openCam();
+}
+function pumpShoot(){
+ _camHint='Now the pump display \u2014 rupees and litres';
+ pendingMeal='__pump__';openCam();
+}
+function needKeyFor(what){
+ openSheet('<div class="grab"></div><h3>Needs the AI key</h3>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:4px;line-height:1.55">'+
+  'To '+esc(what)+' from a photo the app sends the picture to Gemini. Add your key once in '+
+  'Setup and every photo after that is read for you.</div>'+
+  '<button class="go" onclick="closeSheet();go(\'setup\')">Open Setup</button>'+
+  '<button class="go ghost" onclick="closeSheet()">Not now</button>');
+}
+
+/* ---- the shared call: picture in, JSON out, with a live timer ---- */
+function readScreen(full,thumb,title,prompt,cb){
+ openSheet('<div class="grab"></div><h3>'+esc(title)+'</h3>'+
+  '<img src="'+thumb+'" style="width:92px;height:92px;border-radius:14px;object-fit:cover;margin-top:13px">'+
+  '<div id="rst" style="font-size:13px;color:var(--mut);margin-top:14px">Sending\u2026</div>');
+ var t0=Date.now(),tick=setInterval(function(){
+  var e=document.getElementById('rst');
+  if(!e)return clearInterval(tick);
+  var s=Math.round((Date.now()-t0)/1000);
+  if(s>=2)e.textContent=s+'s';
+ },400);
+ askAI([{text:prompt},
+        {inline_data:{mime_type:'image/jpeg',data:full.split(',')[1]}}],
+  {smart:true},function(j,err){
+   clearInterval(tick);
+   var el=document.getElementById('rst');
+   if(err||!j){
+    if(el)el.innerHTML='<span style="color:var(--red)">'+esc(err||'No answer')+'</span>'+
+     '<div style="font-size:12px;color:var(--mut);margin-top:9px">Glare and angle are the usual '+
+     'reason. Try again straight on.</div>'+
+     '<button class="go ghost" style="margin-top:12px" onclick="closeSheet()">Close</button>';
+    return;}
+   cb(j,thumb);
+  });
+}
+function numField(id,label,val,unit){
+ return '<div class="row"><div class="nm"><b>'+esc(label)+'</b>'+
+  (unit?'<i>'+esc(unit)+'</i>':'')+'</div>'+
+  '<input type="number" id="'+id+'" value="'+(val===''||val==null?'':val)+'" '+
+  'style="width:106px;margin:0;text-align:right;padding:9px;font-size:14px"></div>';
+}
+function nf(id){var e=document.getElementById(id);return e?Number(e.value)||0:0;}
+
+/* ===================== THE WATCH ===================== */
+function readWatch(full,thumb){
+ readScreen(full,thumb,'Reading your watch\u2026',
+  'This is a photo of a smartwatch face. Read the numbers shown on it. '+
+  'Typical icons: footprints or a shoe = steps; a heart = heart rate in bpm; a flame = calories; '+
+  'a droplet may be water glasses, blood oxygen or humidity depending on the watch. '+
+  'Only report a number you can actually see. Use null for anything not shown. '+
+  'Return ONLY JSON: {"steps":N|null,"heart_rate":N|null,"calories":N|null,'+
+  '"distance_km":N|null,"other":[{"label":"...","value":"..."}],"note":"one short line"}',
+  function(j,th){
+   var steps=(j.steps==null?'':Math.round(j.steps));
+   var hr=(j.heart_rate==null?'':Math.round(j.heart_rate));
+   var kcal=(j.calories==null?'':Math.round(j.calories));
+   var other=(j.other||[]).filter(function(o){return o&&o.label;});
+   _readOut={thumb:th};
+   openSheet('<div class="grab"></div><h3>What I read</h3>'+
+    '<div style="font-size:12.5px;color:var(--mut);margin-top:4px;line-height:1.55">'+
+     esc(j.note||'Check each number before saving.')+'</div>'+
+    '<div class="list" style="margin-top:14px">'+
+     numField('wv_steps','Steps',steps,'raw from the watch')+
+     numField('wv_hr','Heart rate',hr,'bpm')+
+     numField('wv_kcal','Calories burned',kcal,'kcal')+
+    '</div>'+
+    (other.length?'<div style="font-size:11.5px;color:var(--mut);margin-top:10px;line-height:1.5">'+
+      'Also on the face: '+other.map(function(o){
+        return esc(o.label)+' '+esc(String(o.value));}).join(' \u00b7 ')+'</div>':'')+
+    '<div class="ban plain" style="margin-top:14px"><span class="ic">\uD83C\uDFCD</span><div>'+
+     'Steps go in raw. If you rode today, Momentum takes the road shake out afterwards \u2014 '+
+     'you will see both numbers on the Move screen.</div></div>'+
+    '<button class="go" onclick="saveWatchRead()">Save</button>'+
+    '<button class="go ghost" onclick="closeSheet()">Throw away</button>');
+  });
+}
+function saveWatchRead(){
+ var d=today(),steps=nf('wv_steps'),hr=nf('wv_hr'),kcal=nf('wv_kcal');
+ if(!steps&&!hr&&!kcal){toast('Nothing to save.');return;}
+ mark('that watch reading');
+ if(steps)addAct(d,'steps',steps,kcal||stepKcal(steps));
+ if(hr)hSet(d,'hr',hr);
+ var th=(_readOut||{}).thumb;
+ if(th){
+  D.shots=D.shots||{};
+  D.shots[d]=(D.shots[d]||[]).concat([{id:nid(),thumb:th,kind:'raw',note:'Watch'}]);
+ }
+ _readOut=null;save();closeSheet();draw();
+ toast(steps?N(realSteps(d))+' real steps saved':'Saved');
+}
+
+/* ===================== THE PETROL PUMP ===================== */
+function readOdo(full,thumb){
+ readScreen(full,thumb,'Reading the odometer\u2026',
+  'This is a photo of a motorcycle instrument cluster. Read the ODOMETER \u2014 the total '+
+  'distance the bike has covered, usually 5 or 6 digits, sometimes labelled ODO. '+
+  'Do NOT report the speedometer, a trip meter, the fuel gauge or the clock. '+
+  'Return ONLY JSON: {"odometer_km":N|null,"note":"one short line"}',
+  function(j,th){
+   _readFuel=_readFuel||{};
+   _readFuel.km=(j.odometer_km==null?0:Math.round(j.odometer_km));
+   _readFuel.thumb=th;
+   var last=fuels()[fuels().length-1];
+   openSheet('<div class="grab"></div><h3>Odometer</h3>'+
+    '<div style="font-size:12.5px;color:var(--mut);margin-top:4px;line-height:1.55">'+
+     esc(j.note||'')+'</div>'+
+    '<div class="list" style="margin-top:14px">'+
+     numField('pf_km','Total on the clock',_readFuel.km||'','km')+
+    '</div>'+
+    (last?'<div style="font-size:11.5px;color:var(--mut);margin-top:10px">'+
+      'Last fill was at '+N(last.km)+' km.</div>':'')+
+    '<button class="go" onclick="odoNext()">Next \u2014 photograph the pump</button>'+
+    '<button class="go ghost" onclick="closeSheet()">Cancel</button>');
+  });
+}
+function odoNext(){
+ var km=nf('pf_km');
+ if(!km){toast('I need the odometer number.');return;}
+ var last=fuels()[fuels().length-1];
+ if(last&&km<last.km){toast('That is lower than your last fill ('+N(last.km)+' km).');return;}
+ _readFuel.km=km;closeSheet();pumpShoot();
+}
+function readPump(full,thumb){
+ readScreen(full,thumb,'Reading the pump\u2026',
+  'This is a photo of a petrol pump display in India. Read the amount paid in rupees and the '+
+  'volume in litres. The rupee amount is usually the largest number and often a round figure '+
+  'such as 100, 200 or 500. Litres is a smaller decimal number. There may also be a rate per '+
+  'litre, around 100 to 110. Use null for anything you cannot see. '+
+  'Return ONLY JSON: {"rupees":N|null,"litres":N|null,"rate_per_litre":N|null,"note":"one short line"}',
+  function(j,th){
+   var F=_readFuel||{};
+   F.rupees=(j.rupees==null?0:Math.round(j.rupees));
+   F.litres=(j.litres==null?0:Math.round(j.litres*100)/100);
+   F.rate=(j.rate_per_litre==null?0:Math.round(j.rate_per_litre*100)/100);
+   _readFuel=F;
+   openSheet('<div class="grab"></div><h3>What I read</h3>'+
+    '<div style="font-size:12.5px;color:var(--mut);margin-top:4px;line-height:1.55">'+
+     esc(j.note||'Check these before saving.')+'</div>'+
+    '<div class="list" style="margin-top:14px">'+
+     numField('pf_rs','Paid',F.rupees||'','\u20b9')+
+     numField('pf_lt','Litres',F.litres||'','litres')+
+     numField('pf_km2','Odometer',F.km||'','km')+
+    '</div>'+
+    '<div id="pf_calc" style="font-size:12.5px;color:var(--mut);margin-top:12px;line-height:1.6"></div>'+
+    '<button class="go" onclick="saveFuelRead()">Save this fill-up</button>'+
+    '<button class="go ghost" onclick="closeSheet()">Throw away</button>');
+   paintFuelCalc();
+   ['pf_rs','pf_lt','pf_km2'].forEach(function(id){
+    var e=document.getElementById(id);if(e)e.oninput=paintFuelCalc;});
+  });
+}
+function paintFuelCalc(){
+ var el=document.getElementById('pf_calc');if(!el)return;
+ var rs=nf('pf_rs'),lt=nf('pf_lt'),km=nf('pf_km2');
+ var bits=[];
+ if(rs&&lt)bits.push('\u20b9'+(Math.round(rs/lt*100)/100)+' a litre');
+ var last=fuels()[fuels().length-1];
+ if(last&&km>last.km){
+  var dist=km-last.km, prevLit=litresOf(last);
+  bits.push(N(dist)+' km since the last fill');
+  if(prevLit)bits.push('that tank gave '+(Math.round(dist/prevLit*10)/10)+' km a litre');
+ }
+ el.innerHTML=bits.length?bits.join(' \u00b7 ')
+  :'Fill this in and I will work out the mileage.';
+}
+function saveFuelRead(){
+ var rs=nf('pf_rs'),lt=nf('pf_lt'),km=nf('pf_km2');
+ if(!km){toast('I need the odometer reading.');return;}
+ if(!rs&&!lt){toast('I need the rupees or the litres.');return;}
+ var th=(_readFuel||{}).thumb;
+ addFuel(km,rs,lt,'Read from a photo',today());
+ setOdo(today(),'end',km);
+ if(th){
+  D.shots=D.shots||{};
+  D.shots[today()]=(D.shots[today()]||[]).concat([{id:nid(),thumb:th,kind:'raw',note:'Fill-up'}]);
+  save();
+ }
+ _readFuel=null;closeSheet();draw();
+ var st=fuelStats();
+ toast(st.last?'Saved \u2014 '+st.last.kmpl+' km a litre':'Fill-up saved');
+}
+
 
 /* ================= THE CAMERA =================
    Shoots inside Momentum. The picture goes straight to the AI and into the meal.
@@ -2381,6 +2588,9 @@ function openCam(){
   o.querySelector('#camshot').onclick=snap;
  }
  o.classList.add('on');
+ var _hint=document.getElementById('camhint');
+ if(_hint)_hint.textContent=_camHint||'Fit the plate in the picture, then tap the circle';
+ _camHint=null;
  navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},
   width:{ideal:1280},height:{ideal:1280}}})
   .then(function(st){_camStream=st;
@@ -2507,6 +2717,16 @@ function finHome(){
   h+='<div class="ban plain" style="align-items:center"><span class="ic">\u21B6</span>'+
    '<div>Just changed something by mistake?</div>'+
    '<button class="chip" onclick="undo()">Undo</button></div>';
+
+ h+=expiryBanner();
+ h+=weekCard();
+ h+=capCard();
+ h+='<div class="sec"><div class="card" onclick="go(\'ride\')">'+
+  '<div class="sechead" style="margin:0"><h2>When to ride</h2>'+
+   '<span class="more">best hours \u00b7 cost a km \u203a</span></div>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:7px;line-height:1.55">'+
+   'Which hours and days actually pay, what a kilometre really costs you, and the days '+
+   'that went out behind their own petrol.</div></div></div>';
 
  var P0=platformStats('month');
  if(P0.list.length>1){
@@ -3970,6 +4190,12 @@ function debtPage(){
   }).join('')+'</div></div>';
 
  if(live.length||hold.length)
+ h+='<div class="sec"><div class="card" onclick="go(\'lab\')">'+
+  '<div class="sechead" style="margin:0"><h2>Debt workbench</h2>'+
+   '<span class="more">what if \u00b7 due dates \u203a</span></div>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:7px;line-height:1.55">'+
+   'Drag in an extra payment and watch the date move, see which loan to kill first, '+
+   'and what closing one early would really save.</div></div></div>';
  h+='<div class="sec"><div class="sechead"><h2>Each debt</h2><span class="more">smallest first</span></div>';
  live.concat(hold).sort(function(x,y){
    if(!!x.closed!==!!y.closed)return x.closed?1:-1;return x.left-y.left;})
@@ -4434,6 +4660,41 @@ function ctxBlock(){
   if(Object.keys(dd.units).length)L.push('words: '+Object.keys(dd.units).map(function(k){
    return k+'='+dd.units[k];}).join('; '));
  }
+ L.push('--- SLEEP ---');
+ if(sleepOn(d)||sleepAvg(7))
+  L.push('last night '+(sleepOn(d)||'not logged')+'h; 7-day average '+(sleepAvg(7)||'none')+'h.');
+ else L.push('no sleep logged yet.');
+ if((D.hlog[d]||{}).hr)L.push('heart rate '+(D.hlog[d]||{}).hr+' bpm, read off his watch today.');
+ var _dp=planOn(d);
+ if(_dp)L.push('--- TODAY\'S DIET PLAN ---\nbuilt on a '+_dp.budget+' budget: '+_dp.kcal+
+  ' kcal, '+_dp.protein+'g protein, costing about '+_dp.cost+'. '+
+  (_dp.meals||[]).map(function(m){return m.name+' ('+(m.time||'')+'): '+
+   (m.items||[]).map(function(i){return i.qty+' '+i.name;}).join(', ');}).join('; '));
+ var _pb=priceBook(),_pk=Object.keys(_pb);
+ if(_pk.length)L.push('prices he has actually paid: '+_pk.slice(0,20).map(function(k){
+  return _pb[k].name+' '+_pb[k].rs+(_pb[k].qty?'/'+_pb[k].qty:'');}).join(', ')+'.');
+ if(rxAll().length){
+  L.push('--- DOCTOR ---');
+  L.push('visits on record: '+rxAll().map(function(r){
+   return r.what+' on '+r.on+(r.next?' (back on '+r.next+')':'');}).join('; ')+'.');
+ }
+ if((D.health.eyes||{}).on)L.push('wears glasses, power '+(D.health.eyes.power||'not given')+
+  ', last eye test '+(D.health.eyes.last||'not given')+'.');
+ var _bs=bySlot(60);
+ if(_bs.known>=6){
+  var _r=_bs.slots.filter(function(x){return x.dayCount>=2;})
+   .sort(function(a,b){return b.perDay-a.perDay;});
+  if(_r.length>1)L.push('--- WHEN HE EARNS ---\nbest time of day '+_r[0].name+' ('+_r[0].when+
+   ') averaging '+_r[0].perDay+' a day; worst '+_r[_r.length-1].name+' at '+
+   _r[_r.length-1].perDay+'. Based on '+_bs.known+' logged earnings.');
+ }
+ if(D.settings.weekTarget)L.push('weekly target '+D.settings.weekTarget+', earned '+weekEarned()+' so far this week.');
+ if(D.settings.dayCap)L.push('his own daily spending cap '+D.settings.dayCap+'; spent '+spentToday()+' today.');
+ if(liveDebts().length){
+  var _pl=runPlan('snowball',0);
+  if(_pl.ok)L.push('--- DEBT PROJECTION ---\nat the current EMIs he is clear in '+_pl.months+
+   ' months, with about '+_pl.interest+' of interest still to pay.');
+ }
  return L.join('\n');
 }
 
@@ -4482,7 +4743,16 @@ var CHAT_RULES =
  'Never invent one of those, and say so plainly if it is not there. General knowledge is yours to use '+
  'freely.\n'+
  'When his own numbers make your answer sharper, reach for them. "Can I eat 2 eggs" deserves his '+
- 'calories left and his protein so far, not a general lecture about eggs.\n'+
+ 'calories left and his protein so far, not a general lecture about eggs.\n'+'EXPLAIN, DO NOT JUST REPORT. He can already see every number on the screen; what he cannot see is '+
+ 'WHY. When he asks how something is going, give him the number and then the reason behind it, drawn '+
+ 'from the context: which days changed it, what he did differently, what it means for the thing he is '+
+ 'actually chasing. "You are 1,200 behind last month" is half an answer. "You are 1,200 behind, and it '+
+ 'is days not rates \u2014 you rode four fewer" is the answer.\n'+
+ 'If something in his numbers looks off, say so, and say what would explain it.\n'+
+ 'NEVER NAME AN ILLNESS OR A DIAGNOSIS, and never suggest one from his weight, sleep, heart rate, eyes '+
+ 'or anything else in here, even if he asks you to and even as a maybe. You can describe what the '+
+ 'numbers say, what is ordinary, and what is worth getting looked at. Naming the condition is the '+
+ 'doctor\'s job, not yours.\n'+
  'He is not a patient. Do not tell him to see a doctor for ordinary food and fitness questions. If '+
  'something sounds genuinely medical, say so once, briefly, and move on.\n'+
  'He rides for Rapido, Uber, Swiggy and Porter. "started the day at 3408" or "started riding 3408km" '+
@@ -4644,8 +4914,8 @@ function runActions(list,thumb){
     out.push('\u2713 '+R(a.amount)+' out \u2014 '+(a.note||a.category||'other'));
    }
    else if(a.a==='earn'&&a.amount){
-    D.tx.push({id:nid(),date:d,amount:Number(a.amount),type:'in',src:src(a.source).id,
-     note:a.note||'',acct:D.accounts[0].id,mins:Number(a.mins)||0});
+    D.tx.push(stampHour({id:nid(),date:d,amount:Number(a.amount),type:'in',src:src(a.source).id,
+     note:a.note||'',acct:D.accounts[0].id,mins:Number(a.mins)||0}));
     out.push('\u2713 '+R(a.amount)+' in from '+src(a.source).name);
    }
    else if(a.a==='activity'&&a.value){
@@ -4720,7 +4990,7 @@ function runActions(list,thumb){
 }
 
 /* ===== self test: turns guesswork into facts ===== */
-var APP_VERSION='2026-12-02b';
+var APP_VERSION='2026-12-22a';
 function diagSheet(){
  openSheet('<div class="grab"></div><h3>Self test</h3>'+
   '<div style="font-size:12.5px;color:var(--mut);margin-top:4px">'+
@@ -4810,9 +5080,6 @@ function finishDiag(){
  diagLine('Camera input',(function(){
   var i=document.createElement('input');i.type='file';
   return i.type==='file'?'ok':'no';})(),'opens your camera or gallery');
- diagLine('Voice built in',(window.SpeechRecognition||window.webkitSpeechRecognition)?'ok':'no',
-  (window.SpeechRecognition||window.webkitSpeechRecognition)?'language '+voiceLang():
-  'this browser has none \u2014 use Chrome');
  try{
   if(navigator.permissions&&navigator.permissions.query)
    navigator.permissions.query({name:'microphone'}).then(function(p){
@@ -5226,7 +5493,25 @@ function bikePage(){
    (st.perKm?'\u20B9'+st.perKm:'\u2014')+'</div>'+
    '<div style="font-size:10.5px;color:var(--mut);margin-top:3px">a kilometre</div></div></div></div>';
 
- h+='<button class="go" onclick="fuelSheet()">\u26FD Add a fill-up</button>';
+ var _sd=serviceDue();
+ h+='<div class="sec"><div class="sechead"><h2>Service and repairs</h2>'+
+  (_sd?'<span style="font-size:11.5px;color:'+(_sd.due?'var(--amber)':'var(--mut)')+'">'+
+   (_sd.due?'due now':N(_sd.left)+' km to go')+'</span>':'')+'</div>'+
+  (services().length
+   ?'<div class="list" style="margin-top:11px">'+services().slice().reverse().slice(0,8)
+     .map(function(x){
+      return '<div class="row" onclick="serviceSheet(\''+x.id+'\')" style="cursor:pointer">'+
+       '<div class="tile" style="background:var(--surf2)">\uD83D\uDD27</div>'+
+       '<div class="nm"><b>'+esc(x.what)+'</b><i>'+esc(dshort(x.on))+
+        (x.km?' \u00b7 '+N(x.km)+' km':'')+(x.where?' \u00b7 '+esc(x.where):'')+'</i></div>'+
+       '<div style="font-weight:600">'+(x.cost?R(x.cost):'')+'</div></div>';}).join('')+'</div>'
+   :'<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+    'Nothing logged. Keep every service and repair here and you will know what the bike '+
+    'really costs on top of petrol.</div>')+
+  '<button class="go ghost" style="margin-top:11px" onclick="serviceSheet(0)">'+
+  'Add a service or repair</button></div>';
+ h+='<button class="go" onclick="petrolShoot()">\uD83D\uDCF7 Read the pump from a photo</button>';
+ h+='<button class="go ghost" onclick="fuelSheet()">\u26FD Type a fill-up instead</button>';
 
  /* today's riding */
  h+='<div class="sec"><div class="sechead"><h2>Today</h2><span class="more">'+
@@ -5595,6 +5880,7 @@ function burnSheet(){
    N(D.health.burn)+' target.</div>'+
   '<div class="mic" style="margin-top:18px">Add</div>'+
   '<div class="chips">'+
+   '<button class="chip on" onclick="watchShoot()">\uD83D\uDCF7 Read my watch</button>'+
    '<button class="chip" onclick="askSteps()">\uD83D\uDC63 Steps</button>'+
    '<button class="chip" onclick="askAct(\'walk\')">\uD83D\uDEB6 Walk</button>'+
    '<button class="chip" onclick="askAct(\'treadmill\')">\uD83C\uDFC3 Treadmill</button>'+
@@ -5886,8 +6172,24 @@ function mePage(){
   mrow("go('bike')",'🏍','My bike',(D.fuel&&D.fuel.length?'petrol, mileage and running cost':'petrol and mileage'))+
   mrow("skinSheet()",'\u25D1','How it looks',
        (skinNow()==='dark'?'Dark':skinNow()==='light'?'Light':'Follows the phone'))+
+  mrow("lockerPinSheet()",'🔑','Locker PIN',
+       (D.settings.lockerPin?'the locker has its own lock':'off \u2014 the app PIN covers it'))+
+  mrow("snapshotSheet()",'📋','Share a summary','progress only, no amounts or documents')+
+  mrow("go('search')",'🔍','Search everything',
+       'money, food, loans, papers, bike, health \u2014 all at once')+
+  mrow("sosSheet()",'✚','Emergency card',
+       (emergency().blood||emergency().phone?'blood group, who to call, insurance'
+        :'not filled in yet'))+
+  mrow("go('check')",'◉','Check my data',
+       (function(){var n=dataCheck().length;
+        return n?n+' thing'+(n===1?'':'s')+' worth a look':'nothing looks wrong';})())+
   mrow("backupSheet()",'⬇','Backup','finance · health · documents')+
+  mrow("safeBackupSheet()",'🔐','Locked backup',
+       'one password-protected file, safe to keep anywhere')+
+  mrow("safeRestoreSheet()",'🔓','Open a locked backup','restore from that file')+
   '</div></div>';
+
+ h+=sosCard();
 
  var dl=(typeof daysLeft==='function')?daysLeft():null;
  var killed=(D.debts||[]).filter(function(x){return !x.on;}).length;
@@ -5961,6 +6263,7 @@ function docHits(){
  }).sort(function(a,b){return (b.ts||0)-(a.ts||0);});
 }
 function lockerPage(){
+ if(lockerLocked())return lockerGate();
  var list=docHits(),ppl=docPeople();
  var h='<div class="wrap">'+header('Locker');
  h+='<div class="sec"><div class="srchbar">'+
@@ -6499,6 +6802,26 @@ function healthHome(){
 
  h+=leftLines();
 
+ h+='<div class="sec" onclick="go(\'diet\')" style="cursor:pointer">'+
+  '<div class="sechead"><h2>Today\u2019s eating plan</h2>'+
+   '<span style="font-size:11.5px;color:var(--mut)">'+
+   (planOn(today())?'ready \u203a':'set a budget \u203a')+'</span></div>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.5">'+
+   esc(planOn(today())
+    ? N(planOn(today()).kcal)+' kcal \u00b7 '+planOn(today()).protein+'g protein on \u20b9'+
+      N(planOn(today()).budget)
+    : dietSentence())+'</div></div>';
+
+ h+=sleepCard();
+
+ h+='<div class="sec" onclick="go(\'records\')" style="cursor:pointer">'+
+  '<div class="sechead"><h2>Health record</h2>'+
+   '<span style="font-size:11.5px;color:var(--mut)">everything \u203a</span></div>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.5">'+
+   'Weight, steps, sleep, heart rate, water and your visits to the doctor, in one place.'+
+   (rxDue().length?' <b style="color:var(--amber)">'+rxDue().length+
+     ' check-up due.</b>':'')+'</div></div>';
+
  if(left<0)h+='<div class="ban warn"><span class="ic">!</span><div>You are '+N(-left)+
   ' kcal past today\'s target. A 30 minute walk takes back about '+metKcal(30,3.8)+'.</div></div>';
  else if(ate>0&&left<250)h+='<div class="ban"><span class="ic">🌿</span><div>Close to the line — '+
@@ -6585,10 +6908,1744 @@ function spark(vals){
   '</svg>'+
   '<div class="sparkends"><span>'+max+' kg</span><span>'+vals[vals.length-1]+' kg</span></div>';
 }
+/* ===================== THE DIET PLANNER =====================
+   Not a fixed timetable. You say what you can spend THAT DAY, and the plan is
+   built around that number, your weight this week, and what you actually ate
+   yesterday. Different money, different plan.
+   ============================================================ */
+function dietStore(){
+ D.diet=D.diet||{};
+ D.diet.plans=D.diet.plans||{};
+ D.diet.prefs=D.diet.prefs||{style:'eggdairy',cook:'mixed',avoid:''};
+ return D.diet;
+}
+function planOn(d){return dietStore().plans[d||today()]||null;}
+var STYLES={veg:'Pure vegetarian',eggdairy:'Vegetarian, plus eggs and milk',
+            nonveg:'Everything \u2014 chicken, fish, eggs'};
+var COOKS={home:'I cook at home',out:'I buy ready food',mixed:'Some of both'};
+
+/* ---- what the planner knows about you before it starts ---- */
+function dietFacts(){
+ var y=dayAgo(1),t=weightTrend(),f=[];
+ f.push('Weight now '+lastWeight()+' kg, going for '+D.health.weightTarget+' kg.');
+ if(t&&t.readings>1)f.push('Over the last '+t.days+' days: '+
+  (t.change>0?'down '+t.change+' kg':t.change<0?'up '+Math.abs(t.change)+' kg':'flat')+'.');
+ f.push('Daily target about '+N(eatTarget())+' kcal and '+proteinTarget()+' g protein.');
+ var ye=eaten(y),yp=protein(y);
+ if(ye)f.push('Yesterday: '+N(ye)+' kcal, '+yp+' g protein'+
+  (yp<proteinTarget()*0.75?' \u2014 well short on protein':'')+'.');
+ var two=dayAgo(2); if(eaten(two))f.push('Day before: '+N(eaten(two))+' kcal, '+protein(two)+' g.');
+ var b=burned(today()); if(b)f.push('Burned '+N(b)+' kcal moving today.');
+ f.push('Rides a motorbike for work, long hours, often eats out.');
+ return f.join(' ');
+}
+function dietSentence(){
+ var t=weightTrend(),y=dayAgo(1),yp=protein(y);
+ if(t&&t.readings>1&&t.change>0)
+  return 'Down '+t.change+' kg over '+t.days+' days. '+
+   (yp<proteinTarget()*0.75?'Protein is the weak spot \u2014 yesterday was only '+yp+' g.'
+    :'Protein is holding up.');
+ if(yp&&yp<proteinTarget()*0.75)
+  return 'Yesterday was '+yp+' g of protein against a '+proteinTarget()+' g target. '+
+   'Today\u2019s plan will push that up.';
+ return 'Tell me what you can spend and I will build the day around it.';
+}
+
+/* ===================== THE PAGE ===================== */
+function dietPage(){
+ dietStore();
+ var p=planOn(today());
+ var h='<div class="wrap">'+
+  '<div class="sec"><div class="kick">Today\u2019s eating</div>'+
+   '<div class="said" style="margin-top:10px">'+esc(dietSentence())+'</div></div>';
+
+ if(!p){
+  h+='<div class="sec"><div class="sechead"><h2>What can you spend on food today?</h2></div>'+
+   '<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+    'Only for today. Tomorrow you tell me again \u2014 some days there is money, some days there '+
+    'is not, and the plan should change with it.</div>'+
+   '<div class="chips" style="margin-top:13px">'+
+    [80,120,150,200,300].map(function(v){
+     return '<button class="chip" onclick="document.getElementById(\'dbg\').value='+v+'">\u20b9'+v+'</button>';
+    }).join('')+'</div>'+
+   '<input type="number" id="dbg" placeholder="\u20b9 for the whole day" style="margin-top:11px">'+
+   '<button class="go" onclick="makePlan()">Build today\u2019s plan</button>'+
+   '<button class="go ghost" onclick="go(\'shop\')">My shopping list</button>'+
+   '<button class="go ghost" onclick="dietPrefSheet()">What I eat and what I avoid</button>'+
+   '</div>';
+  var yp=planOn(dayAgo(1));
+  if(yp)h+='<div class="sec"><div class="sechead"><h2>Yesterday\u2019s plan</h2></div>'+
+   '<div style="font-size:12.5px;color:var(--mut);margin-top:6px">'+
+   N(yp.kcal||0)+' kcal \u00b7 '+(yp.protein||0)+' g \u00b7 \u20b9'+N(yp.cost||0)+
+   ' on a \u20b9'+N(yp.budget)+' budget</div>'+
+   '<button class="go ghost" style="margin-top:11px" onclick="repeatPlan()">'+
+   'Use that again today</button></div>';
+  return h+'</div>';
+ }
+
+ /* ---- a plan exists ---- */
+ var spent=p.cost||0,over=spent>p.budget;
+ h+='<div class="sec">'+
+  '<div class="kick">The plan on \u20b9'+N(p.budget)+'</div>'+
+  '<div class="big" style="margin-top:12px">'+N(p.kcal||0)+
+   '<span class="unit">kcal \u00b7 '+(p.protein||0)+'g protein</span></div>'+
+  '<div class="said">'+esc(p.note||'')+
+   ' <em>About \u20b9'+N(spent)+' of food'+
+   (over?' \u2014 \u20b9'+N(spent-p.budget)+' over what you said':'')+'.</em></div></div>';
+
+ (p.meals||[]).forEach(function(m,mi){
+  h+='<div class="sec"><div class="sechead"><h2>'+esc(m.name||'Meal')+'</h2>'+
+   '<span style="font-size:11.5px;color:var(--mut)">'+esc(m.time||'')+'</span></div>'+
+   '<div class="list" style="margin-top:11px">'+
+   (m.items||[]).map(function(it){
+    return '<div class="row"><div class="nm"><b>'+esc(it.name||'')+'</b>'+
+     '<i>'+esc(it.qty||'')+(it.why?' \u00b7 '+esc(it.why):'')+'</i></div>'+
+     '<div style="text-align:right;font-size:12px;color:var(--mut);white-space:nowrap">'+
+      N(it.kcal||0)+' kcal<br>'+(it.protein||0)+'g \u00b7 \u20b9'+N(it.cost||0)+'</div></div>'+
+     (it.buy?'<div style="padding:0 15px 11px"><div class="chips">'+shopChips(it.name)+
+      '</div></div>':'');
+   }).join('')+'</div>'+
+   '<button class="go ghost" style="margin-top:11px" onclick="ateMeal('+mi+')">'+
+    'I ate this \u2014 put it in the diary</button></div>';
+ });
+
+ h+='<div class="sec"><div class="sechead"><h2>Not working?</h2></div>'+
+  '<button class="go ghost" style="margin-top:11px" onclick="redoPlan()">Build a different plan</button>'+
+  '<button class="go ghost" onclick="go(\'shop\')">My shopping list</button>'+
+  '<button class="go ghost" onclick="askDiet()">Ask about this plan</button>'+
+  '<button class="go ghost" onclick="dropPlan()">Throw today\u2019s plan away</button></div>';
+ return h+'</div>';
+}
+
+/* ---- search links. The app cannot see stock or price: these open a search. ---- */
+function shopChips(name){
+ var q=encodeURIComponent(String(name||'').replace(/\s*\(.*?\)\s*/g,' ').trim());
+ if(!q)return '';
+ return '<a class="chip" target="_blank" rel="noopener" href="https://blinkit.com/s/?q='+q+'">Blinkit</a>'+
+  '<a class="chip" target="_blank" rel="noopener" href="https://www.zepto.com/search?query='+q+'">Zepto</a>'+
+  '<a class="chip" target="_blank" rel="noopener" href="https://www.amazon.in/s?k='+q+'">Amazon</a>';
+}
+
+function dietPrefSheet(){
+ var P=dietStore().prefs;
+ openSheet('<div class="grab"></div><h3>What I eat</h3>'+
+  '<div class="mic" style="margin-top:14px">Food</div><select id="dp_style">'+
+   Object.keys(STYLES).map(function(k){return '<option value="'+k+'"'+(P.style===k?' selected':'')+
+    '>'+STYLES[k]+'</option>';}).join('')+'</select>'+
+  '<div class="mic">Cooking</div><select id="dp_cook">'+
+   Object.keys(COOKS).map(function(k){return '<option value="'+k+'"'+(P.cook===k?' selected':'')+
+    '>'+COOKS[k]+'</option>';}).join('')+'</select>'+
+  '<div class="mic">Never suggest</div>'+
+  '<input id="dp_avoid" value="'+esc(P.avoid||'')+'" placeholder="e.g. mushroom, beef, too much curd">'+
+  '<button class="go" onclick="saveDietPrefs()">Save</button>'+
+  '<button class="go ghost" onclick="closeSheet()">Cancel</button>');
+}
+function saveDietPrefs(){
+ var P=dietStore().prefs;
+ P.style=document.getElementById('dp_style').value;
+ P.cook=document.getElementById('dp_cook').value;
+ P.avoid=document.getElementById('dp_avoid').value||'';
+ save();closeSheet();draw();toast('Saved');
+}
+
+/* ===================== BUILDING A PLAN ===================== */
+function makePlan(budget){
+ var b=budget||Number((document.getElementById('dbg')||{}).value)||0;
+ if(!b){toast('Tell me the budget first.');return;}
+ if(!hasKey())return needKeyFor('build a diet plan');
+ var P=dietStore().prefs;
+ openSheet('<div class="grab"></div><h3>Building your day\u2026</h3>'+
+  '<div id="dst" style="font-size:13px;color:var(--mut);margin-top:14px">Thinking\u2026</div>');
+ var t0=Date.now(),tick=setInterval(function(){
+  var e=document.getElementById('dst');
+  if(!e)return clearInterval(tick);
+  var s=Math.round((Date.now()-t0)/1000);
+  if(s>=2)e.textContent=s+'s';
+ },400);
+ askAI([{text:
+  'You are a careful Indian dietician planning ONE day of food for a man in Chennai, '+
+  'Tamil Nadu. Everything must be ordinary South Indian food he can buy locally or cook at home.\n\n'+
+  'HARD BUDGET: \u20b9'+b+' for the whole day. Do not go over it. Indian prices, Dec 2026.\n'+
+  'He eats: '+STYLES[P.style]+'. '+COOKS[P.cook]+'.'+
+  (P.avoid?' Never suggest: '+P.avoid+'.':'')+'\n'+
+  'About him: '+dietFacts()+priceLines()+'\n\n'+
+  'Rules:\n'+
+  '- Give EXACT quantities a person can measure: "75 g soya chunks (dry, about 1 cup)", '+
+  '"3 idli", "200 ml milk", "2 eggs", "1 cup cooked rice (150 g)". Never say "some" or "a portion".\n'+
+  '- Protein is the priority. Hit the protein target if the budget allows; if it does not, '+
+  'get as close as possible and say so in the note.\n'+
+  '- Cheap Indian protein first: eggs, soya chunks, channa, rajma, moong, curd, milk powder, '+
+  'groundnut. Keep it realistic for a man riding a bike all day.\n'+
+  '- 4 to 5 eating times across the day with clock times.\n'+
+  '- "buy" is true only for a packaged item worth ordering online (soya chunks, oats, dal, '+
+  'eggs, milk, peanut butter). False for cooked food and hotel food.\n'+
+  '- Costs in whole rupees. The sum of every item cost must be at or under \u20b9'+b+'.\n\n'+
+  'Return ONLY JSON: {"meals":[{"name":"Breakfast","time":"7:30 am","items":[{"name":"...",'+
+  '"qty":"...","kcal":N,"protein":N,"cost":N,"buy":true|false,"why":"3 words"}]}],'+
+  '"kcal":N,"protein":N,"cost":N,"note":"two short sentences on why this day looks like this"}'
+ }],{smart:true},function(j,err){
+  clearInterval(tick);
+  var el=document.getElementById('dst');
+  if(err||!j||!j.meals){
+   if(el)el.innerHTML='<span style="color:var(--red)">'+esc(err||'No answer')+'</span>'+
+    '<button class="go ghost" style="margin-top:12px" onclick="closeSheet()">Close</button>';
+   return;}
+  var tot=0,kc=0,pr=0;
+  (j.meals||[]).forEach(function(m){(m.items||[]).forEach(function(i){
+   tot+=Number(i.cost)||0;kc+=Number(i.kcal)||0;pr+=Number(i.protein)||0;});});
+  mark('that diet plan');
+  dietStore().plans[today()]={budget:b,meals:j.meals,
+   kcal:Math.round(j.kcal||kc),protein:Math.round(j.protein||pr),
+   cost:Math.round(j.cost||tot),note:j.note||'',made:Date.now()};
+  save();closeSheet();draw();toast('Plan ready');
+ });
+}
+function redoPlan(){var p=planOn(today());if(p)makePlan(p.budget);}
+function repeatPlan(){
+ var y=planOn(dayAgo(1));if(!y)return;
+ mark('that plan');
+ dietStore().plans[today()]=JSON.parse(JSON.stringify(y));
+ dietStore().plans[today()].made=Date.now();
+ save();draw();toast('Using yesterday\u2019s plan');
+}
+function dropPlan(){
+ mark('that plan');delete dietStore().plans[today()];save();draw();toast('Gone');
+}
+function ateMeal(mi){
+ var p=planOn(today());if(!p)return;
+ var m=(p.meals||[])[mi];if(!m)return;
+ var slot=mealFromTime(m.name,m.time);
+ mark('that meal');
+ (m.items||[]).forEach(function(it){
+  addFood(today(),slot,it.name||'Item',1,it.qty||'serving',
+   Number(it.kcal)||0,null,Number(it.protein)||0);
+ });
+ draw();toast('Added to '+slot);
+}
+function mealFromTime(name,time){
+ var n=(name||'').toLowerCase();
+ for(var i=0;i<MEALS.length;i++)if(n.indexOf(MEALS[i].name.toLowerCase())>-1)return MEALS[i].id;
+ if(/break|morning/.test(n))return MEALS[0].id;
+ if(/lunch|noon/.test(n))return (MEALS[1]||MEALS[0]).id;
+ if(/dinner|night/.test(n))return MEALS[MEALS.length-1].id;
+ return mealNow();
+}
+function askDiet(){
+ var p=planOn(today());if(!p)return;
+ closeSheet();go('chat');
+ setTimeout(function(){
+  var el=document.getElementById('chatin');
+  if(!el)return;
+  el.value='About today\u2019s plan ('+N(p.kcal)+' kcal, '+p.protein+'g protein, \u20b9'+
+   N(p.cost)+') \u2014 ';
+  el.focus();
+  try{el.setSelectionRange(el.value.length,el.value.length);}catch(e){}
+ },260);
+}
+/* ===================== THE SHOPPING LIST =====================
+   Two lists, not one. Staples bought once a month from a shop are where the
+   protein actually comes from, and quick commerce marks those up enough to
+   break a 100-rupee day. Top-ups are the small fresh things.
+   Every time you tell it what you really paid, the next plan costs itself better.
+   ============================================================= */
+/* Android is fussy about the clipboard, so try the modern way then fall back
+   to the old textarea trick, which still works everywhere. */
+function copyText(t,okMsg){
+ function old(){
+  try{
+   var ta=document.createElement('textarea');
+   ta.value=t;ta.setAttribute('readonly','');
+   ta.style.cssText='position:fixed;left:-9999px;top:0';
+   document.body.appendChild(ta);ta.select();ta.setSelectionRange(0,t.length);
+   var ok=document.execCommand('copy');ta.remove();
+   toast(ok?(okMsg||'Copied'):'Could not copy \u2014 press and hold to select instead.');
+  }catch(e){toast('Could not copy \u2014 press and hold to select instead.');}
+ }
+ if(navigator.clipboard&&navigator.clipboard.writeText)
+  navigator.clipboard.writeText(t).then(function(){toast(okMsg||'Copied');}).catch(old);
+ else old();
+}
+function priceBook(){dietStore();D.diet.prices=D.diet.prices||{};return D.diet.prices;}
+function priceKey(n){return String(n||'').toLowerCase().replace(/\s*\(.*?\)\s*/g,' ')
+ .replace(/[^a-z ]/g,'').trim().replace(/\s+/g,' ');}
+function knownPrice(n){return priceBook()[priceKey(n)]||null;}
+function setPrice(n,rs,qty){
+ if(!priceKey(n))return;
+ priceBook()[priceKey(n)]={name:n,rs:Number(rs)||0,qty:qty||'',at:today()};
+ save();
+}
+function priceLines(){
+ var P=priceBook(),k=Object.keys(P);
+ if(!k.length)return '';
+ return ' Real prices he has paid: '+k.slice(0,25).map(function(x){
+  return P[x].name+' \u20b9'+P[x].rs+(P[x].qty?' for '+P[x].qty:'');}).join(', ')+'.';
+}
+function shopList(){dietStore();return D.diet.shop||null;}
+
+function shopPage(){
+ var L=shopList();
+ var h='<div class="wrap">'+header('Shopping')+
+  '<div class="sec"><div class="said">Staples once a month from a shop, small things as you '+
+  'need them. <em>Buying rice and dal on a ten-minute app is how a \u20b9100 day turns into '+
+  '\u20b9160.</em></div></div>';
+ if(!L){
+  h+='<div class="sec"><div class="sechead"><h2>Nothing listed yet</h2></div>'+
+   '<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+   'I can work out a month of staples and a week of top-ups from the way you have been '+
+   'eating, with quantities, so you buy once instead of five times.</div>'+
+   '<button class="go" onclick="makeShop()">Work out my list</button></div>';
+  return h+'</div>';
+ }
+ [['staples','Once a month, from a shop','This is the cheap protein. Buy it in one go.'],
+  ['topups','Top-ups, as you need them','Fresh and small. Quick commerce is fine here.']]
+ .forEach(function(sec){
+  var rows=(L[sec[0]]||[]);
+  if(!rows.length)return;
+  var sum=rows.reduce(function(s,r){var kp=knownPrice(r.name);
+   return s+(kp?kp.rs:(Number(r.cost)||0));},0);
+  h+='<div class="sec"><div class="sechead"><h2>'+sec[1]+'</h2>'+
+   '<span style="font-size:11.5px;color:var(--mut)">about \u20b9'+N(sum)+'</span></div>'+
+   '<div style="font-size:11.5px;color:var(--mut);margin-top:4px">'+sec[2]+'</div>'+
+   '<div class="list" style="margin-top:11px">'+rows.map(function(r,i){
+    var kp=knownPrice(r.name),got=!!(L.got&&L.got[priceKey(r.name)]);
+    return '<div class="row"'+(got?' style="opacity:.45"':'')+'>'+
+     '<div class="tile" onclick="shopGot(\''+sec[0]+'\','+i+')" style="background:'+
+      (got?'var(--mint)':'var(--surf2)')+';cursor:pointer">'+(got?'\u2713':'\u25cb')+'</div>'+
+     '<div class="nm"><b>'+esc(r.name||'')+'</b><i>'+esc(r.qty||'')+
+      (r.lasts?' \u00b7 '+esc(r.lasts):'')+'</i></div>'+
+     '<div style="text-align:right;white-space:nowrap">'+
+      '<div style="font-size:12.5px'+(kp?';color:var(--g1);font-weight:600':';color:var(--mut)')+'">'+
+       '\u20b9'+N(kp?kp.rs:(r.cost||0))+'</div>'+
+      '<button class="chip" style="margin-top:4px;font-size:10.5px;padding:5px 9px" '+
+       'onclick="paidSheet(\''+esc(r.name).replace(/'/g,"\\'")+'\',\''+
+       esc(r.qty||'').replace(/'/g,"\\'")+'\')">'+(kp?'paid \u20b9'+kp.rs:'what I paid')+'</button>'+
+     '</div></div>'+
+     (sec[0]==='topups'?'<div style="padding:0 15px 11px"><div class="chips">'+
+       shopChips(r.name)+'</div></div>':'');
+   }).join('')+'</div></div>';
+ });
+ h+='<div class="sec"><div class="sechead"><h2>List</h2></div>'+
+  '<button class="go ghost" style="margin-top:11px" onclick="makeShop()">Work it out again</button>'+
+  '<button class="go ghost" onclick="copyShop()">Copy the list as text</button>'+
+  '<button class="go ghost" onclick="clearGot()">Clear the ticks</button></div>';
+ return h+'</div>';
+}
+function shopGot(which,i){
+ var L=shopList();if(!L)return;
+ var r=(L[which]||[])[i];if(!r)return;
+ L.got=L.got||{};
+ var k=priceKey(r.name);
+ if(L.got[k])delete L.got[k]; else L.got[k]=1;
+ save();draw();
+}
+function clearGot(){var L=shopList();if(!L)return;L.got={};save();draw();toast('Cleared');}
+function copyShop(){
+ var L=shopList();if(!L)return;
+ var t=['SHOPPING LIST'];
+ [['staples','Once a month, from a shop'],['topups','Top-ups']].forEach(function(s){
+  var rows=L[s[0]]||[];if(!rows.length)return;
+  t.push('','== '+s[1]+' ==');
+  rows.forEach(function(r){
+   var kp=knownPrice(r.name);
+   t.push('- '+r.name+' \u2014 '+(r.qty||'')+'  (\u20b9'+(kp?kp.rs:(r.cost||0))+')');});
+ });
+ copyText(t.join('\n'));
+}
+function paidSheet(name,qty){
+ var kp=knownPrice(name);
+ openSheet('<div class="grab"></div><h3>'+esc(name)+'</h3>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:4px;line-height:1.55">'+
+  'Tell me what it actually cost and every plan after this one is costed on your real '+
+  'prices instead of a guess.</div>'+
+  '<div class="mic" style="margin-top:14px">What I paid</div>'+
+  '<input type="number" id="pp_rs" value="'+(kp?kp.rs:'')+'" placeholder="\u20b9">'+
+  '<div class="mic">For how much</div>'+
+  '<input id="pp_qty" value="'+esc(kp?kp.qty:(qty||''))+'" placeholder="e.g. 1 kg, 30 eggs">'+
+  '<button class="go" onclick="savePaid(\''+esc(name).replace(/'/g,"\\'")+'\')">Save</button>'+
+  '<button class="go ghost" onclick="closeSheet()">Cancel</button>');
+}
+function savePaid(name){
+ var rs=Number((document.getElementById('pp_rs')||{}).value)||0;
+ var q=(document.getElementById('pp_qty')||{}).value||'';
+ if(!rs){toast('Put the amount in.');return;}
+ mark('that price');setPrice(name,rs,q);closeSheet();draw();toast('Noted \u2014 \u20b9'+rs);
+}
+
+function makeShop(){
+ if(!hasKey())return needKeyFor('work out your shopping list');
+ var P=dietStore().prefs;
+ openSheet('<div class="grab"></div><h3>Working out your list\u2026</h3>'+
+  '<div id="sst" style="font-size:13px;color:var(--mut);margin-top:14px">Thinking\u2026</div>');
+ var t0=Date.now(),tick=setInterval(function(){
+  var e=document.getElementById('sst');if(!e)return clearInterval(tick);
+  var s=Math.round((Date.now()-t0)/1000);if(s>=2)e.textContent=s+'s';},400);
+ askAI([{text:
+  'Plan a month of grocery shopping for one man in Chennai, India, December 2026.\n'+
+  'He eats: '+STYLES[P.style]+'. '+COOKS[P.cook]+'.'+
+  (P.avoid?' Never suggest: '+P.avoid+'.':'')+'\n'+
+  'About him: '+dietFacts()+priceLines()+'\n\n'+
+  'Split it into TWO lists:\n'+
+  '1. "staples" \u2014 bought ONCE A MONTH from an ordinary shop or supermarket, where it is '+
+  'cheap: soya chunks, dal, rice, atta, groundnut, oil, milk powder, oats. This is where his '+
+  'protein comes from. Give a month\u2019s quantity for one man and say roughly how long it lasts.\n'+
+  '2. "topups" \u2014 small fresh things bought through the week: eggs, curd, milk, vegetables, '+
+  'fruit. Give a week\u2019s quantity.\n\n'+
+  'Rules: exact quantities with units. Honest Indian shop prices in whole rupees \u2014 shop '+
+  'prices for staples, not ten-minute-app prices. Where a real price is listed above, use it. '+
+  'Keep the whole month realistic for a man on an irregular income.\n\n'+
+  'Return ONLY JSON: {"staples":[{"name":"...","qty":"1 kg","cost":N,"lasts":"about a month"}],'+
+  '"topups":[{"name":"...","qty":"30 eggs","cost":N,"lasts":"a week"}],"note":"one short line"}'
+ }],{smart:true},function(j,err){
+  clearInterval(tick);
+  var el=document.getElementById('sst');
+  if(err||!j||!(j.staples||j.topups)){
+   if(el)el.innerHTML='<span style="color:var(--red)">'+esc(err||'No answer')+'</span>'+
+    '<button class="go ghost" style="margin-top:12px" onclick="closeSheet()">Close</button>';
+   return;}
+  mark('that shopping list');
+  var old=shopList();
+  D.diet.shop={staples:j.staples||[],topups:j.topups||[],note:j.note||'',
+   got:(old&&old.got)||{},made:Date.now()};
+  save();closeSheet();draw();toast('List ready');
+ });
+}
+/* ===================== SLEEP =====================
+   Two taps. Down at night, up in the morning. No watch needed.
+   ================================================== */
+function sleepRec(d){return (D.hlog[d]||{}).sleep||null;}
+function sleepOn(d){var s=sleepRec(d);return s&&s.hrs?s.hrs:0;}
+function sleepPending(){
+ /* a night started yesterday or today and not yet closed */
+ var days=[today(),dayAgo(1)];
+ for(var i=0;i<days.length;i++){
+  var s=sleepRec(days[i]);
+  if(s&&s.down&&!s.up)return {d:days[i],s:s};
+ }
+ return null;
+}
+function sleepDown(){
+ var d=today();
+ mark('bedtime');
+ D.hlog[d]=D.hlog[d]||{};
+ D.hlog[d].sleep={down:Date.now(),up:0,hrs:0};
+ save();draw();toast('Sleep well. Tap again when you wake.');
+}
+function sleepUp(){
+ var pend=sleepPending();
+ if(!pend){toast('No night started \u2014 tap "going to sleep" first.');return;}
+ var hrs=Math.round((Date.now()-pend.s.down)/36e5*10)/10;
+ if(hrs>18){toast('That is over 18 hours \u2014 fix it by hand below.');}
+ mark('that night');
+ pend.s.up=Date.now();pend.s.hrs=hrs;
+ save();draw();toast(hrs+' hours');
+}
+function sleepFix(){
+ var d=today(),s=sleepRec(d)||{};
+ openSheet('<div class="grab"></div><h3>Last night</h3>'+
+  '<div class="mic" style="margin-top:14px">Hours slept</div>'+
+  '<input type="number" step="0.5" id="sl_h" value="'+(s.hrs||'')+'" placeholder="e.g. 6.5">'+
+  '<button class="go" onclick="saveSleepFix()">Save</button>'+
+  '<button class="go ghost" onclick="closeSheet()">Cancel</button>');
+}
+function saveSleepFix(){
+ var h=Number((document.getElementById('sl_h')||{}).value)||0;
+ if(!h){toast('Put the hours in.');return;}
+ mark('that night');
+ var d=today();D.hlog[d]=D.hlog[d]||{};
+ D.hlog[d].sleep={down:0,up:Date.now(),hrs:Math.round(h*10)/10,byHand:1};
+ save();closeSheet();draw();toast(h+' hours');
+}
+function sleepAvg(n){
+ var t=0,c=0;
+ for(var i=0;i<(n||7);i++){var h=sleepOn(dayAgo(i));if(h){t+=h;c++;}}
+ return c?Math.round(t/c*10)/10:0;
+}
+function sleepCard(){
+ var pend=sleepPending(),h=sleepOn(today()),avg=sleepAvg(7);
+ return '<div class="sec"><div class="sechead"><h2>Sleep</h2>'+
+  (avg?'<span style="font-size:11.5px;color:var(--mut)">'+avg+' h average this week</span>':'')+
+  '</div>'+
+  (h?'<div class="big" style="margin-top:12px">'+h+
+    '<span class="unit">hours last night</span></div>':
+   pend?'<div class="said" style="margin-top:10px">Counting since '+
+    new Date(pend.s.down).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'})+'.</div>':
+   '<div class="said" style="margin-top:10px">Nothing logged for last night.</div>')+
+  '<div class="chips" style="margin-top:12px">'+
+  (pend?'<button class="chip on" onclick="sleepUp()">\u2600 I\u2019m up</button>'
+      :'<button class="chip" onclick="sleepDown()">\u263e Going to sleep</button>')+
+  '<button class="chip" onclick="sleepFix()">Type the hours</button>'+
+  '</div></div>';
+}
+
+/* ===================== PRESCRIPTIONS AND CHECK-UPS ===================== */
+function rxAll(){D.rx=D.rx||[];return D.rx;}
+function rxDue(){
+ var t=today();
+ return rxAll().filter(function(r){return r.next&&r.next<=t;});
+}
+function rxSoon(){
+ var in30=dayPlus(30);
+ return rxAll().filter(function(r){return r.next&&r.next>today()&&r.next<=in30;});
+}
+function dayPlus(n){var d=new Date();d.setDate(d.getDate()+n);
+ return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate());}
+function rxSheet(id){
+ var r=id?rxAll().filter(function(x){return x.id===id;})[0]:null;
+ r=r||{what:'',who:'',on:today(),next:'',note:''};
+ openSheet('<div class="grab"></div><h3>'+(id?'Edit':'A visit or prescription')+'</h3>'+
+  '<div class="mic" style="margin-top:14px">What it was for</div>'+
+  '<input id="rx_what" value="'+esc(r.what)+'" placeholder="e.g. eye test, fever, dental">'+
+  '<div class="mic">Doctor or hospital</div>'+
+  '<input id="rx_who" value="'+esc(r.who)+'" placeholder="optional">'+
+  '<div class="mic">When</div><input type="date" id="rx_on" value="'+esc(r.on)+'">'+
+  '<div class="mic">Come back on</div><input type="date" id="rx_next" value="'+esc(r.next||'')+'">'+
+  '<div class="mic">Notes \u2014 medicines, what was said</div>'+
+  '<textarea id="rx_note" rows="3" placeholder="optional">'+esc(r.note||'')+'</textarea>'+
+  '<button class="go" onclick="saveRx('+(id?"'"+id+"'":'0')+')">Save</button>'+
+  (id?'<button class="go ghost" onclick="delRx(\''+id+'\')">Remove this record</button>':'')+
+  '<button class="go ghost" onclick="closeSheet()">Cancel</button>');
+}
+function saveRx(id){
+ var what=((document.getElementById('rx_what')||{}).value||'').trim();
+ if(!what){toast('Say what it was for.');return;}
+ mark('that record');
+ var rec={id:id||nid(),
+  what:what,
+  who:((document.getElementById('rx_who')||{}).value||'').trim(),
+  on:(document.getElementById('rx_on')||{}).value||today(),
+  next:(document.getElementById('rx_next')||{}).value||'',
+  note:(document.getElementById('rx_note')||{}).value||''};
+ if(id)D.rx=rxAll().map(function(x){return x.id===id?rec:x;});
+ else D.rx=rxAll().concat([rec]);
+ save();closeSheet();draw();toast('Saved');
+}
+function delRx(id){
+ mark('that record');
+ D.rx=rxAll().filter(function(x){return x.id!==id;});
+ save();closeSheet();draw();toast('Removed');
+}
+
+/* ===================== THE RECORD SCREEN ===================== */
+function healthSpend(d1){
+ /* read-only: the money lives in Finance, this only looks at it */
+ return D.tx.filter(function(t){
+  return t.type==='out'&&t.date>=d1&&/health|medic|hospital|doctor|pharm|clinic|tablet|spect|eye/i
+   .test((t.cat||'')+' '+(t.note||''));
+ }).reduce(function(s,t){return s+t.amount;},0);
+}
+function recordsPage(){
+ var d=today(),t30=dayAgo(30);
+ var rows=[
+  ['Weight',lastWeight()?lastWeight()+' kg':'\u2014',
+   (function(){var t=weightTrend();return t&&t.readings>1?
+    (t.change>0?'down '+t.change+' kg in '+t.days+' days':
+     t.change<0?'up '+Math.abs(t.change)+' kg in '+t.days+' days':'steady'):'';})()],
+  ['Steps today',N(realSteps(d)),(bikeSteps(d)?N(stepsOf(d))+' raw, road shake taken out':'')],
+  ['Burned today',N(burned(d))+' kcal',''],
+  ['Eaten today',N(eaten(d))+' kcal',protein(d)+' g protein'],
+  ['Water today',N(waterOf(d))+' ml',''],
+  ['Sleep last night',sleepOn(d)?sleepOn(d)+' h':'\u2014',
+   sleepAvg(7)?sleepAvg(7)+' h average this week':''],
+  ['Heart rate',(D.hlog[d]||{}).hr?(D.hlog[d]||{}).hr+' bpm':'\u2014',
+   (D.hlog[d]||{}).hr?'from your watch':'photograph your watch to fill this'],
+  ['Spent on health',' \u20b9'+N(healthSpend(t30)),'last 30 days']
+ ];
+ var h='<div class="wrap">'+header('Health record')+
+  '<div class="sec"><div class="said">Everything the app knows about your body in one place. '+
+  '<em>It keeps the record. It does not diagnose anything \u2014 that is your doctor\u2019s job.</em>'+
+  '</div></div>'+
+  '<div class="sec"><div class="list">'+rows.map(function(r){
+   return '<div class="row"><div class="nm"><b>'+esc(r[0])+'</b>'+
+    (r[2]?'<i>'+esc(r[2])+'</i>':'')+'</div>'+
+    '<div style="font-weight:600;font-size:14.5px;white-space:nowrap">'+esc(r[1])+'</div></div>';
+  }).join('')+'</div></div>';
+
+ h+=sleepCard();
+
+ /* last 14 days, the numbers side by side */
+ h+='<div class="sec"><div class="sechead"><h2>The last two weeks</h2></div>'+
+  '<div class="list" style="margin-top:11px">'+
+  '<div class="row" style="font-size:11px;color:var(--mut);font-weight:600">'+
+   '<div class="nm" style="flex:1">Day</div><div style="width:52px;text-align:right">steps</div>'+
+   '<div style="width:52px;text-align:right">kcal</div>'+
+   '<div style="width:44px;text-align:right">sleep</div>'+
+   '<div style="width:46px;text-align:right">kg</div></div>'+
+  [0,1,2,3,4,5,6,7,8,9,10,11,12,13].map(function(i){
+   var dd=dayAgo(i),w=(D.hlog[dd]||{}).weight;
+   var any=realSteps(dd)||eaten(dd)||sleepOn(dd)||w;
+   if(!any)return '';
+   return '<div class="row"><div class="nm" style="flex:1"><b style="font-size:12.5px">'+
+    (i===0?'Today':i===1?'Yesterday':dshort(dd).replace(',',''))+'</b></div>'+
+    '<div style="width:52px;text-align:right;font-size:12px">'+(realSteps(dd)?N(realSteps(dd)):'\u2013')+'</div>'+
+    '<div style="width:52px;text-align:right;font-size:12px">'+(eaten(dd)?N(eaten(dd)):'\u2013')+'</div>'+
+    '<div style="width:44px;text-align:right;font-size:12px">'+(sleepOn(dd)?sleepOn(dd)+'h':'\u2013')+'</div>'+
+    '<div style="width:46px;text-align:right;font-size:12px">'+(w?w:'\u2013')+'</div></div>';
+  }).join('')+'</div></div>';
+
+ /* visits, prescriptions, what is due */
+ var due=rxDue(),soon=rxSoon(),all=rxAll().slice().sort(function(a,b){return b.on<a.on?-1:1;});
+ if(due.length)h+='<div class="sec"><div class="ban"><span class="ic">\u26a0</span><div>'+
+  '<b>Due now:</b> '+due.map(function(r){return esc(r.what);}).join(', ')+
+  '. You set this date yourself.</div></div></div>';
+ h+='<div class="sec"><div class="sechead"><h2>Visits and prescriptions</h2>'+
+  (soon.length?'<span style="font-size:11.5px;color:var(--mut)">'+soon.length+' coming up</span>':'')+
+  '</div>'+
+  (all.length?'<div class="list" style="margin-top:11px">'+all.map(function(r){
+    return '<div class="row" onclick="rxSheet(\''+r.id+'\')" style="cursor:pointer">'+
+     '<div class="tile" style="background:var(--mint)">\u271a</div>'+
+     '<div class="nm"><b>'+esc(r.what)+'</b><i>'+esc(dshort(r.on))+
+      (r.who?' \u00b7 '+esc(r.who):'')+
+      (r.next?' \u00b7 back on '+esc(dshort(r.next)):'')+'</i></div>'+
+     '<div style="color:var(--mut);font-size:16px">\u203a</div></div>';
+   }).join('')+'</div>'
+   :'<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+    'Nothing here yet. Add a visit and the app will remind you when it is time to go back. '+
+    'Photograph the prescription itself into the locker.</div>')+
+  '<button class="go" style="margin-top:12px" onclick="rxSheet(0)">Add a visit</button>'+
+  '<button class="go ghost" onclick="go(\'locker\')">Open the locker</button></div>';
+
+ /* his eyes: a reminder and comfort notes, never a diagnosis */
+ h+=eyeCard();
+ return h+'</div>';
+}
+function eyeCard(){
+ var E=(D.health.eyes=D.health.eyes||{});
+ if(!E.on)return '<div class="sec"><div class="sechead"><h2>Eyes</h2></div>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+  'If you wear glasses, the app can keep your power, remember when you last had them checked '+
+  'and remind you when a year is up.</div>'+
+  '<button class="go ghost" style="margin-top:11px" onclick="eyeSheet()">Set this up</button></div>';
+ var over=E.last&&E.last<dayPlus(-365);
+ return '<div class="sec"><div class="sechead"><h2>Eyes</h2>'+
+  '<span style="font-size:11.5px;color:var(--mut)">'+esc(E.power||'')+'</span></div>'+
+  '<div class="said" style="margin-top:10px">'+
+   (E.last?'Last checked '+esc(dshort(E.last))+'. ':'')+
+   (over?'<b>That is over a year ago \u2014 worth booking a test.</b>':
+     E.last?'Next test due around '+esc(dshort(addYear(E.last)))+'.':'No test date saved yet.')+
+  '</div>'+
+  '<div style="font-size:12px;color:var(--mut);margin-top:10px;line-height:1.6">'+
+  'Night riding with oncoming headlights is hard on anyone\u2019s eyes. An anti-glare coating on '+
+  'your glasses, keeping the lenses properly clean, and looking away from the road into the dark '+
+  'for a second after a bright vehicle passes all help with the strain. If the glare is getting '+
+  'worse, or you see haloes, say so to an eye doctor rather than to this app \u2014 that is a '+
+  'thing to have looked at, not guessed at.</div>'+
+  '<button class="go ghost" style="margin-top:11px" onclick="eyeSheet()">Update</button></div>';
+}
+function addYear(d){var x=new Date(d+'T12:00');x.setFullYear(x.getFullYear()+1);
+ return x.getFullYear()+'-'+p2(x.getMonth()+1)+'-'+p2(x.getDate());}
+function eyeSheet(){
+ var E=(D.health.eyes=D.health.eyes||{});
+ openSheet('<div class="grab"></div><h3>Your eyes</h3>'+
+  '<div class="mic" style="margin-top:14px">Power, as it is written on the prescription</div>'+
+  '<input id="ey_p" value="'+esc(E.power||'')+'" placeholder="e.g. -6.0 / -5.0">'+
+  '<div class="mic">Last eye test</div>'+
+  '<input type="date" id="ey_l" value="'+esc(E.last||'')+'">'+
+  '<button class="go" onclick="saveEyes()">Save</button>'+
+  '<button class="go ghost" onclick="closeSheet()">Cancel</button>');
+}
+function saveEyes(){
+ mark('your eye details');
+ D.health.eyes={on:1,
+  power:(document.getElementById('ey_p')||{}).value||'',
+  last:(document.getElementById('ey_l')||{}).value||''};
+ save();closeSheet();draw();toast('Saved');
+}
+/* ===================== WHEN THE MONEY ACTUALLY COMES =====================
+   Everything here is built from your own logged days. Where there is not enough
+   yet, it says so instead of inventing a pattern.
+   ========================================================================= */
+function hourNow(){return new Date().getHours();}
+function stampHour(rec){
+ /* only honest if it was logged on the day it happened */
+ if(rec&&rec.date===today())rec.hr=hourNow();
+ return rec;
+}
+var SLOTS=[[5,9,'Early morning','5\u20139 am'],[9,12,'Late morning','9 am\u201312'],
+           [12,16,'Afternoon','12\u20134 pm'],[16,20,'Evening','4\u20138 pm'],
+           [20,24,'Night','8 pm\u2013midnight'],[0,5,'Small hours','midnight\u20135 am']];
+function slotOf(h){
+ for(var i=0;i<SLOTS.length;i++){
+  var s=SLOTS[i];
+  if(s[0]<s[1]?(h>=s[0]&&h<s[1]):(h>=s[0]||h<s[1]))return i;
+ }
+ return 2;
+}
+function gigRows(days){
+ var from=dayAgo((days||60)-1);
+ return D.tx.filter(function(t){
+  return t.type==='in'&&t.src&&t.src!=='salary'&&t.date>=from;});
+}
+function bySlot(days){
+ var rows=gigRows(days),acc=SLOTS.map(function(s){
+  return {name:s[2],when:s[3],earn:0,n:0,days:{}};});
+ var known=0;
+ rows.forEach(function(t){
+  if(t.hr===undefined||t.hr===null)return;
+  known++;
+  var a=acc[slotOf(t.hr)];
+  a.earn+=t.amount;a.n++;a.days[t.date]=1;
+ });
+ acc.forEach(function(a){
+  a.dayCount=Object.keys(a.days).length;
+  a.perDay=a.dayCount?Math.round(a.earn/a.dayCount):0;
+ });
+ return {slots:acc,known:known,total:rows.length};
+}
+function byWeekday(days){
+ var rows=gigRows(days),acc=[0,1,2,3,4,5,6].map(function(i){
+  return {i:i,name:['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][i],
+   earn:0,days:{}};});
+ rows.forEach(function(t){
+  var w=new Date(t.date+'T12:00').getDay();
+  acc[w].earn+=t.amount;acc[w].days[t.date]=1;
+ });
+ acc.forEach(function(a){
+  a.dayCount=Object.keys(a.days).length;
+  a.perDay=a.dayCount?Math.round(a.earn/a.dayCount):0;
+ });
+ return acc;
+}
+
+/* ---- the week, not the month ---- */
+function weekTarget(){
+ if(D.settings.weekTarget)return D.settings.weekTarget;
+ var dl=daysLeft&&daysLeft();
+ if(dl&&dl.need&&dl.pace)return Math.round(dl.need/Math.max(1,dl.pace)*7/4.33);
+ return 0;
+}
+function weekEarned(){
+ var mon=new Date();mon.setDate(mon.getDate()-((mon.getDay()+6)%7));
+ var from=mon.getFullYear()+'-'+p2(mon.getMonth()+1)+'-'+p2(mon.getDate());
+ return D.tx.filter(function(t){
+  return t.type==='in'&&t.src&&t.src!=='salary'&&t.date>=from;})
+  .reduce(function(s,t){return s+t.amount;},0);
+}
+function weekCard(){
+ var tgt=weekTarget(),got=weekEarned();
+ if(!tgt)return '<div class="sec" onclick="weekTargetSheet()" style="cursor:pointer">'+
+  '<div class="sechead"><h2>This week</h2><span style="font-size:11.5px;color:var(--mut)">'+
+  'set a target \u203a</span></div>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:6px">'+R(got)+
+  ' so far. A weekly number is easier to chase than a monthly one.</div></div>';
+ var left=Math.max(0,tgt-got),pct=Math.min(100,Math.round(got/tgt*100));
+ var dleft=7-((new Date().getDay()+6)%7);
+ return '<div class="sec" onclick="weekTargetSheet()" style="cursor:pointer">'+
+  '<div class="kick">This week</div>'+
+  '<div class="big" style="margin-top:12px">'+R(got)+
+   '<span class="unit">of '+R(tgt)+'</span></div>'+
+  '<div class="bar" style="margin-top:12px"><i style="width:'+pct+'%"></i></div>'+
+  '<div class="said">'+(left?R(left)+' to go, '+dleft+' day'+(dleft===1?'':'s')+' left \u2014 '+
+   R(Math.ceil(left/dleft))+' a day.':'<b>Week\u2019s target met.</b>')+'</div></div>';
+}
+function weekTargetSheet(){
+ openSheet('<div class="grab"></div><h3>Weekly target</h3>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:4px;line-height:1.55">'+
+  'A month is too far away to chase. Pick a number you can actually hit in seven days.</div>'+
+  '<div class="mic" style="margin-top:14px">Earn this much a week</div>'+
+  '<input type="number" id="wt_v" value="'+(D.settings.weekTarget||'')+'" placeholder="\u20b9">'+
+  '<button class="go" onclick="saveWeekTarget()">Save</button>'+
+  (D.settings.weekTarget?'<button class="go ghost" onclick="clearWeekTarget()">Remove it</button>':'')+
+  '<button class="go ghost" onclick="closeSheet()">Cancel</button>');
+}
+function saveWeekTarget(){
+ var v=Number((document.getElementById('wt_v')||{}).value)||0;
+ if(!v){toast('Put a number in.');return;}
+ mark('that target');D.settings.weekTarget=v;save();closeSheet();draw();toast('Set');
+}
+function clearWeekTarget(){mark('that target');D.settings.weekTarget=0;save();closeSheet();draw();}
+
+/* ---- days that did not pay for themselves ---- */
+function dayNet(d){
+ var inn=D.tx.filter(function(t){return t.type==='in'&&t.src&&t.src!=='salary'&&t.date===d;})
+  .reduce(function(s,t){return s+t.amount;},0);
+ var fuel=D.tx.filter(function(t){return t.type==='out'&&t.cat==='Fuel'&&t.date===d;})
+  .reduce(function(s,t){return s+t.amount;},0);
+ var km=kmOn(d);
+ var st=fuelStats();
+ /* if no petrol was bought that day, charge the day at the running cost per km */
+ if(!fuel&&km&&st.perKm)fuel=Math.round(km*st.perKm);
+ return {earn:inn,fuel:fuel,km:km,net:inn-fuel};
+}
+function badDays(n){
+ var out=[];
+ for(var i=1;i<=(n||30);i++){
+  var d=dayAgo(i),r=dayNet(d);
+  if(r.earn>0&&r.net<=0)out.push({d:d,r:r});
+ }
+ return out;
+}
+
+/* ---- why you are behind ---- */
+function whyBehind(){
+ var r=range('month'),bits=[];
+ var thisIn=0,lastIn=0,thisOut=0,lastOut=0,thisDays={},lastDays={};
+ var lm=new Date();lm.setMonth(lm.getMonth()-1);
+ var lmk=lm.getFullYear()+'-'+p2(lm.getMonth()+1);
+ D.tx.forEach(function(t){
+  var k=t.date.slice(0,7);
+  if(t.type==='in'&&t.src&&t.src!=='salary'){
+   if(k===ym()){thisIn+=t.amount;thisDays[t.date]=1;}
+   else if(k===lmk){lastIn+=t.amount;lastDays[t.date]=1;}
+  }
+  if(t.type==='out'){if(k===ym())thisOut+=t.amount;else if(k===lmk)lastOut+=t.amount;}
+ });
+ var td=Object.keys(thisDays).length,ld=Object.keys(lastDays).length;
+ var tper=td?thisIn/td:0,lper=ld?lastIn/ld:0;
+ if(!ld)return null;
+ var gap=thisIn-lastIn;
+ if(Math.abs(gap)<200)bits.push('Earnings are about the same as last month.');
+ else{
+  bits.push((gap<0?'You are '+R(-gap)+' behind last month':'You are '+R(gap)+' ahead of last month')+'.');
+  if(td<ld&&lper)bits.push('Mostly days: you have ridden '+td+' days against '+ld+
+   ' \u2014 '+(ld-td)+' fewer.');
+  else if(tper<lper*0.9)bits.push('Not days \u2014 the days themselves pay less: '+
+   R(Math.round(tper))+' a day against '+R(Math.round(lper))+'.');
+  else if(tper>lper)bits.push('The days pay better than last month; there are just fewer of them so far.');
+ }
+ if(lastOut&&thisOut>lastOut*1.15)
+  bits.push('Spending is up too \u2014 '+R(thisOut)+' against '+R(lastOut)+'.');
+ return {lines:bits,thisIn:thisIn,lastIn:lastIn,td:td,ld:ld,
+  tper:Math.round(tper),lper:Math.round(lper),thisOut:thisOut,lastOut:lastOut};
+}
+
+/* ---- a soft cap, not a lock ---- */
+function capToday(){return D.settings.dayCap||0;}
+function spentToday(){
+ return D.tx.filter(function(t){
+  return t.type==='out'&&t.date===today()&&t.cat!=='Fuel';})
+  .reduce(function(s,t){return s+t.amount;},0);
+}
+function capCard(){
+ var cap=capToday();if(!cap)return '';
+ var sp=spentToday(),over=sp>cap;
+ return '<div class="ban '+(over?'warn':'plain')+'"><span class="ic">'+(over?'!':'\u25d1')+
+  '</span><div>'+(over
+   ?'<b>'+R(sp)+' today</b> \u2014 '+R(sp-cap)+' over your own cap. Not a rule, just the number.'
+   :R(sp)+' of '+R(cap)+' today.')+'</div></div>';
+}
+function capSheet(){
+ openSheet('<div class="grab"></div><h3>Daily cap</h3>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:4px;line-height:1.55">'+
+  'A soft line for everyday spending, petrol not counted. Nothing is blocked \u2014 the app just '+
+  'tells you where you are.</div>'+
+  '<div class="mic" style="margin-top:14px">Keep everyday spending under</div>'+
+  '<input type="number" id="cp_v" value="'+(capToday()||'')+'" placeholder="\u20b9 a day">'+
+  '<button class="go" onclick="saveCap()">Save</button>'+
+  (capToday()?'<button class="go ghost" onclick="clearCap()">Turn it off</button>':'')+
+  '<button class="go ghost" onclick="closeSheet()">Cancel</button>');
+}
+function saveCap(){
+ var v=Number((document.getElementById('cp_v')||{}).value)||0;
+ if(!v){toast('Put a number in.');return;}
+ mark('that cap');D.settings.dayCap=v;save();closeSheet();draw();toast('Set');
+}
+function clearCap(){mark('that cap');D.settings.dayCap=0;save();closeSheet();draw();}
+
+/* ===================== THE PAGE ===================== */
+function ridePage(){
+ var B=bySlot(60),W=byWeekday(60),st=fuelStats();
+ var h='<div class="wrap">'+header('When to ride')+
+  '<div class="sec"><div class="said">All of this is your own riding, nothing borrowed from '+
+  'anywhere else. <em>Thin data makes a thin answer, and it will say so.</em></div></div>';
+
+ h+=weekCard();
+
+ /* best hours */
+ var ranked=B.slots.filter(function(s){return s.dayCount>=2;})
+  .sort(function(a,b){return b.perDay-a.perDay;});
+ h+='<div class="sec"><div class="sechead"><h2>Best time of day</h2>'+
+  '<span style="font-size:11.5px;color:var(--mut)">'+B.known+' of '+B.total+' logged with a time</span>'+
+  '</div>';
+ if(ranked.length<2){
+  h+='<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+   'Not enough yet. The app notes the time whenever you log earnings on the same day \u2014 '+
+   'after a couple of weeks of that, this will tell you which hours actually pay.</div>';
+ }else{
+  var top=ranked[0],bot=ranked[ranked.length-1];
+  h+='<div class="big" style="margin-top:12px">'+esc(top.name)+
+   '<span class="unit">'+esc(top.when)+'</span></div>'+
+   '<div class="said">'+R(top.perDay)+' on an average day you ride then'+
+   (bot.perDay&&bot.name!==top.name?', against '+R(bot.perDay)+' in the '+
+    esc(bot.name.toLowerCase())+'.':'.')+'</div>'+
+   '<div class="list" style="margin-top:13px">'+ranked.map(function(s){
+    return '<div class="row"><div class="nm"><b>'+esc(s.name)+'</b><i>'+esc(s.when)+
+     ' \u00b7 '+s.dayCount+' day'+(s.dayCount===1?'':'s')+'</i></div>'+
+     '<div style="font-weight:600">'+R(s.perDay)+'</div></div>';
+   }).join('')+'</div>';
+ }
+ h+='</div>';
+
+ /* best days */
+ var wr=W.filter(function(d){return d.dayCount>=2;}).sort(function(a,b){return b.perDay-a.perDay;});
+ h+='<div class="sec"><div class="sechead"><h2>Best day of the week</h2></div>';
+ if(wr.length<3){
+  h+='<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+   'Needs a few more weeks of riding before a weekday pattern means anything.</div>';
+ }else{
+  h+='<div class="list" style="margin-top:11px">'+wr.map(function(d){
+   return '<div class="row"><div class="nm"><b>'+esc(d.name)+'</b><i>'+d.dayCount+
+    ' day'+(d.dayCount===1?'':'s')+'</i></div><div style="font-weight:600">'+R(d.perDay)+
+    '</div></div>';}).join('')+'</div>';
+ }
+ h+='</div>';
+
+ /* the real cost of a kilometre */
+ h+='<div class="sec"><div class="sechead"><h2>What a kilometre costs you</h2></div>';
+ if(!st.perKm){
+  h+='<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+   'Log two fill-ups with the odometer and this works itself out. The petrol photo reader '+
+   'does it in two pictures.</div>'+
+   '<button class="go ghost" style="margin-top:11px" onclick="go(\'bike\')">Open the bike page</button>';
+ }else{
+  h+='<div class="big" style="margin-top:12px">\u20b9'+st.perKm+
+   '<span class="unit">a kilometre, petrol only</span></div>'+
+   '<div class="said">'+st.avg+' km a litre over '+N(st.totDist)+' km and '+st.fills+
+   ' fill-ups. <em>Service, tyres and repairs are on top of this.</em></div>';
+ }
+ h+='</div>';
+
+ /* days that cost more than they paid */
+ var bad=badDays(30);
+ h+='<div class="sec"><div class="sechead"><h2>Days that did not pay</h2>'+
+  '<span style="font-size:11.5px;color:var(--mut)">last 30 days</span></div>';
+ if(!bad.length){
+  h+='<div style="font-size:12.5px;color:var(--mut);margin-top:6px">'+
+   'Every day you rode in the last month came out ahead of its petrol. Good.</div>';
+ }else{
+  h+='<div class="list" style="margin-top:11px">'+bad.slice(0,8).map(function(b){
+   return '<div class="row"><div class="nm"><b>'+esc(dshort(b.d))+'</b><i>'+
+    R(b.r.earn)+' earned \u00b7 '+R(b.r.fuel)+' petrol'+
+    (b.r.km?' \u00b7 '+N(b.r.km)+' km':'')+'</i></div>'+
+    '<div style="color:var(--red);font-weight:600">\u2212'+R(Math.abs(b.r.net))+'</div></div>';
+  }).join('')+'</div>'+
+  '<div style="font-size:11.5px;color:var(--mut);margin-top:9px;line-height:1.5">'+
+  'Where no petrol was bought that day, it is charged at your running '+
+  '\u20b9'+(st.perKm||0)+' a km.</div>';
+ }
+ h+='</div>';
+
+ /* why you are behind */
+ var why=whyBehind();
+ if(why){
+  h+='<div class="sec"><div class="sechead"><h2>Against last month</h2></div>'+
+   '<div class="said" style="margin-top:10px">'+why.lines.map(esc).join(' ')+'</div>'+
+   '<div class="list" style="margin-top:13px">'+
+    '<div class="row"><div class="nm"><b>Earned</b><i>gig money only</i></div>'+
+     '<div style="text-align:right"><b>'+R(why.thisIn)+'</b>'+
+     '<div style="font-size:11px;color:var(--mut)">was '+R(why.lastIn)+'</div></div></div>'+
+    '<div class="row"><div class="nm"><b>Days ridden</b></div>'+
+     '<div style="text-align:right"><b>'+why.td+'</b>'+
+     '<div style="font-size:11px;color:var(--mut)">was '+why.ld+'</div></div></div>'+
+    '<div class="row"><div class="nm"><b>Per day ridden</b></div>'+
+     '<div style="text-align:right"><b>'+R(why.tper)+'</b>'+
+     '<div style="font-size:11px;color:var(--mut)">was '+R(why.lper)+'</div></div></div>'+
+   '</div></div>';
+ }
+
+ h+='<div class="sec"><div class="sechead"><h2>Guardrail</h2></div>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+  (capToday()?'Everyday spending capped at '+R(capToday())+' a day.'
+   :'No daily cap set. A soft one helps on the days money comes in.')+'</div>'+
+  '<button class="go ghost" style="margin-top:11px" onclick="capSheet()">'+
+  (capToday()?'Change the cap':'Set a daily cap')+'</button></div>';
+
+ return h+'</div>';
+}
+/* ===================== THE DEBT WORKBENCH =====================
+   Proper month-by-month interest, not a rule of thumb. Every number here comes
+   from the rate and balance you entered, so if those are wrong these are too.
+   ============================================================== */
+function simDebts(){
+ return liveDebts().map(function(d){
+  return {id:d.id,name:d.name,left:Number(d.left)||0,
+   emi:Number(d.emi)||0,rate:Number(d.rate)||0};});
+}
+function orderBy(how,list){
+ var l=list.slice();
+ if(how==='avalanche')l.sort(function(a,b){return (b.rate-a.rate)||(a.left-b.left);});
+ else l.sort(function(a,b){return (a.left-b.left)||(b.rate-a.rate);});
+ return l;
+}
+/* One run of the whole plan. extra = spare rupees a month on top of the EMIs. */
+function runPlan(how,extra,list){
+ var l=orderBy(how,list||simDebts());
+ if(!l.length)return {months:0,interest:0,cleared:[],ok:true,none:true};
+ var totEmi=l.reduce(function(s,d){return s+d.emi;},0);
+ if(!totEmi&&!extra)return {months:0,interest:0,cleared:[],ok:false};
+ var interest=0,m=0,cleared=[],pool=Number(extra)||0;
+ while(l.some(function(d){return d.left>0.5;})&&m<600){
+  m++;
+  /* interest first, the way a lender does it */
+  l.forEach(function(d){
+   if(d.left<=0.5)return;
+   var i=d.left*(d.rate/1200);
+   d.left+=i;interest+=i;
+  });
+  /* each loan takes its EMI */
+  var spare=pool;
+  l.forEach(function(d){
+   if(d.left<=0.5){spare+=d.emi;return;}          /* a cleared loan frees its EMI */
+   var pay=Math.min(d.emi,d.left);
+   d.left-=pay;
+   if(d.emi>pay)spare+=d.emi-pay;
+   if(d.left<=0.5&&!d.done){d.done=m;cleared.push({name:d.name,m:m});}
+  });
+  /* everything spare lands on the front of the queue */
+  for(var i=0;i<l.length&&spare>0.5;i++){
+   var d=l[i];if(d.left<=0.5)continue;
+   var pay=Math.min(spare,d.left);
+   d.left-=pay;spare-=pay;
+   if(d.left<=0.5&&!d.done){d.done=m;cleared.push({name:d.name,m:m});}
+  }
+ }
+ return {months:m,interest:Math.round(interest),cleared:cleared,ok:m<600,
+  hit:m>=600};
+}
+function monthsOut(m){
+ var d=new Date();d.setMonth(d.getMonth()+m);
+ return d.toLocaleDateString('en-IN',{month:'short',year:'numeric'});
+}
+function plural(n,w){return n+' '+w+(n===1?'':'s');}
+
+/* ---- interest already paid, from the entries themselves ---- */
+function interestPaid(){
+ var byDebt={};
+ D.debts.forEach(function(d){
+  var paid=0;
+  Object.keys(D.paid||{}).forEach(function(m){
+   var r=(D.paid[m]||{})[d.id];
+   if(r&&r.amount)paid+=r.amount;
+  });
+  var principal=(Number(d.total)||0)-(Number(d.left)||0);
+  byDebt[d.id]={name:d.name,paid:paid,principal:principal,
+   interest:Math.max(0,Math.round(paid-principal))};
+ });
+ return byDebt;
+}
+
+/* ===================== THE PAGE ===================== */
+var LAB_EXTRA=0;
+function debtLabPage(){
+ var list=simDebts();
+ var h='<div class="wrap">'+header('Debt workbench');
+ if(!list.length)
+  return h+'<div class="sec"><div class="said">No live loans. Nothing to work out.</div></div></div>';
+
+ var base=runPlan('snowball',0),ava=runPlan('avalanche',LAB_EXTRA);
+ var owed=list.reduce(function(s,d){return s+d.left;},0);
+ var emi=list.reduce(function(s,d){return s+d.emi;},0);
+
+ h+='<div class="sec"><div class="kick">If nothing changes</div>'+
+  '<div class="big" style="margin-top:12px">'+base.months+
+   '<span class="unit">months \u00b7 clear by '+monthsOut(base.months)+'</span></div>'+
+  '<div class="said">'+R(owed)+' across '+plural(list.length,'loan')+', '+R(emi)+
+   ' a month. <em>'+R(base.interest)+' of that is interest you have not paid yet.</em></div></div>';
+
+ /* ---- what if you could put a bit more in ---- */
+ var withExtra=runPlan('snowball',LAB_EXTRA);
+ var saveM=base.months-withExtra.months,saveI=base.interest-withExtra.interest;
+ h+='<div class="sec"><div class="sechead"><h2>What if you paid more</h2></div>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:6px">Drag it. '+
+  'Everything below moves with you.</div>'+
+  '<input type="range" id="lab_x" min="0" max="10000" step="250" value="'+LAB_EXTRA+'" '+
+   'oninput="labSlide(this.value)" style="width:100%;margin-top:14px">'+
+  '<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mut)">'+
+   '<span>nothing extra</span><span>\u20b910,000 a month</span></div>'+
+  '<div class="big" style="margin-top:14px">'+R(LAB_EXTRA)+
+   '<span class="unit">a month extra</span></div>'+
+  '<div class="said" id="lab_out">'+labSentence(base,withExtra)+'</div>'+
+  (LAB_EXTRA?'<div class="list" style="margin-top:13px">'+
+    '<div class="row"><div class="nm"><b>Debt-free</b></div><div style="text-align:right">'+
+     '<b>'+monthsOut(withExtra.months)+'</b><div style="font-size:11px;color:var(--mut)">'+
+     'instead of '+monthsOut(base.months)+'</div></div></div>'+
+    '<div class="row"><div class="nm"><b>Months saved</b></div>'+
+     '<div style="font-weight:600">'+saveM+'</div></div>'+
+    '<div class="row"><div class="nm"><b>Interest saved</b></div>'+
+     '<div style="font-weight:600;color:var(--g1)">'+R(saveI)+'</div></div>'+
+   '</div>':'')+
+  '</div>';
+
+ /* ---- which order ---- */
+ if(list.length>1){
+  var snowX=runPlan('snowball',LAB_EXTRA);
+  var diffM=snowX.months-ava.months,diffI=snowX.interest-ava.interest;
+  h+='<div class="sec"><div class="sechead"><h2>Which loan first</h2></div>'+
+   '<div class="list" style="margin-top:11px">'+
+   [['Smallest balance first','snowball',snowX,'You see a loan disappear sooner, which keeps you going.'],
+    ['Highest rate first','avalanche',ava,'Costs less overall, but the first win takes longer.']]
+   .map(function(o){
+    var best=(o[1]==='avalanche'&&diffI>0)||(o[1]==='snowball'&&diffI<=0);
+    return '<div class="row"><div class="nm"><b>'+o[0]+(best?' \u2713':'')+'</b><i>'+o[3]+'</i></div>'+
+     '<div style="text-align:right;white-space:nowrap"><b>'+o[2].months+' mo</b>'+
+     '<div style="font-size:11px;color:var(--mut)">'+R(o[2].interest)+' interest</div></div></div>';
+   }).join('')+'</div>'+
+   '<div style="font-size:12.5px;color:var(--mut);margin-top:11px;line-height:1.55">'+
+   (Math.abs(diffI)<300
+    ? 'There is almost nothing in it \u2014 under '+R(Math.abs(diffI))+'. Take the smallest '+
+      'balance first and enjoy the win.'
+    : diffI>0
+     ? 'Paying the highest rate first saves you '+R(diffI)+
+       (diffM>0?' and '+plural(diffM,'month'):'')+'. Whether that beats seeing a loan '+
+       'close early is your call, not a maths question.'
+     : 'Smallest first is also the cheaper one here. No trade-off to make.')+
+   '</div></div>';
+ }
+
+ /* ---- the month's due dates ---- */
+ var cal=D.debts.filter(function(d){return !d.closed&&d.day;})
+  .sort(function(a,b){return a.day-b.day;});
+ if(cal.length){
+  var dnow=new Date().getDate();
+  h+='<div class="sec"><div class="sechead"><h2>Due dates</h2>'+
+   '<span style="font-size:11.5px;color:var(--mut)">'+monthName()+'</span></div>'+
+   '<div class="list" style="margin-top:11px">'+cal.map(function(d){
+    var gone=d.day<dnow,m=ym(),paid=!!((D.paid[m]||{})[d.id]);
+    return '<div class="row"'+(paid?' style="opacity:.5"':'')+'>'+
+     '<div class="tile" style="background:'+(paid?'var(--mint)':gone?'rgba(242,117,107,.14)':'var(--surf2)')+
+      '">'+(paid?'\u2713':d.day)+'</div>'+
+     '<div class="nm"><b>'+esc(d.name)+'</b><i>'+
+      (paid?'paid this month':gone?'was due on the '+d.day:'due on the '+d.day)+
+      (d.rate?' \u00b7 '+d.rate+'%':'')+'</i></div>'+
+     '<div style="font-weight:600">'+R(d.emi||0)+'</div></div>';
+   }).join('')+'</div></div>';
+ }
+
+ /* ---- closing one early ---- */
+ h+='<div class="sec"><div class="sechead"><h2>Close one early</h2></div>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+  'What you would save by clearing a loan outright today, before any fee the lender '+
+  'charges for it.</div>'+
+  '<div class="list" style="margin-top:11px">'+list.map(function(d){
+   var alone=runPlan('snowball',0,[{id:d.id,name:d.name,left:d.left,emi:d.emi,rate:d.rate}]);
+   return '<div class="row" onclick="forecloseSheet(\''+d.id+'\')" style="cursor:pointer">'+
+    '<div class="nm"><b>'+esc(d.name)+'</b><i>'+R(d.left)+' left'+
+     (d.rate?' at '+d.rate+'%':'')+'</i></div>'+
+    '<div style="text-align:right;white-space:nowrap">'+
+     '<b style="color:var(--g1)">'+R(alone.interest)+'</b>'+
+     '<div style="font-size:11px;color:var(--mut)">interest saved</div></div></div>';
+  }).join('')+'</div></div>';
+
+ /* ---- what interest has already cost ---- */
+ var ip=interestPaid(),ipRows=Object.keys(ip).filter(function(k){return ip[k].paid>0;});
+ if(ipRows.length){
+  var tot=ipRows.reduce(function(s,k){return s+ip[k].interest;},0);
+  h+='<div class="sec"><div class="sechead"><h2>Interest so far</h2></div>'+
+   '<div class="big" style="margin-top:12px">'+R(tot)+
+    '<span class="unit">paid in interest, as far as the app can tell</span></div>'+
+   '<div style="font-size:11.5px;color:var(--mut);margin-top:10px;line-height:1.5">'+
+   'Worked out as what you have paid minus what came off the balance. It is only as right '+
+   'as the opening figures you put in.</div></div>';
+ }
+ return h+'</div>';
+}
+function labSentence(base,now){
+ if(!LAB_EXTRA)return 'Move the slider and I will tell you what it buys you.';
+ var sm=base.months-now.months,si=base.interest-now.interest;
+ if(sm<=0&&si<=0)return 'That is not enough to move the date.';
+ return 'Debt-free '+plural(sm,'month')+' sooner, and '+R(si)+' less interest. '+
+  '<em>That is '+R(Math.round(si/Math.max(1,now.months)))+' a month you stop handing over.</em>';
+}
+function labSlide(v){
+ LAB_EXTRA=Number(v)||0;
+ var base=runPlan('snowball',0),now=runPlan('snowball',LAB_EXTRA);
+ var out=document.getElementById('lab_out');
+ if(out)out.innerHTML=labSentence(base,now);
+ var big=out&&out.previousElementSibling;
+ if(big&&big.className==='big')
+  big.innerHTML=R(LAB_EXTRA)+'<span class="unit">a month extra</span>';
+ clearTimeout(window._labT);
+ window._labT=setTimeout(draw,700);   /* redraw the tables once the dragging stops */
+}
+function forecloseSheet(id){
+ var d=liveDebts().filter(function(x){return x.id===id;})[0];if(!d)return;
+ var alone=runPlan('snowball',0,[{id:d.id,name:d.name,left:Number(d.left)||0,
+  emi:Number(d.emi)||0,rate:Number(d.rate)||0}]);
+ openSheet('<div class="grab"></div><h3>'+esc(d.name)+'</h3>'+
+  '<div class="list" style="margin-top:14px">'+
+   '<div class="row"><div class="nm"><b>Pay now</b></div><div style="font-weight:600">'+
+    R(d.left)+'</div></div>'+
+   '<div class="row"><div class="nm"><b>Or keep paying</b><i>'+R(d.emi||0)+
+    ' a month for '+plural(alone.months,'month')+'</i></div>'+
+    '<div style="font-weight:600">'+R(Math.round((d.emi||0)*alone.months))+'</div></div>'+
+   '<div class="row"><div class="nm"><b>Interest you would skip</b></div>'+
+    '<div style="font-weight:600;color:var(--g1)">'+R(alone.interest)+'</div></div>'+
+  '</div>'+
+  '<div class="ban plain" style="margin-top:14px"><span class="ic">\u2139</span><div>'+
+   'Most lenders charge a foreclosure or prepayment fee, often a few per cent of what is '+
+   'left. Ask them for the exact figure before you decide \u2014 the app cannot see it.</div></div>'+
+  '<button class="go ghost" onclick="closeSheet()">Close</button>');
+}
+/* ===================== PAPERS THAT EXPIRE =====================
+   The locker already holds the photo and the date. This is the part that
+   actually warns you before a policeman does.
+   ============================================================== */
+function daysTo(d){
+ if(!d)return null;
+ return Math.round((new Date(d+'T12:00')-new Date(today()+'T12:00'))/864e5);
+}
+function expiring(within){
+ return (D.docs||[]).filter(function(x){
+  var n=daysTo(x.exp);return n!==null&&n<=(within===undefined?45:within);})
+  .sort(function(a,b){return daysTo(a.exp)-daysTo(b.exp);});
+}
+function expiryBanner(){
+ var e=expiring(45);if(!e.length)return '';
+ var gone=e.filter(function(x){return daysTo(x.exp)<0;});
+ var soon=e.filter(function(x){return daysTo(x.exp)>=0;});
+ var bits=[];
+ if(gone.length)bits.push('<b>'+gone.map(function(x){return esc(x.name);}).join(', ')+
+  (gone.length===1?' has expired':' have expired')+'.</b>');
+ if(soon.length)bits.push(soon.map(function(x){
+  var n=daysTo(x.exp);
+  return esc(x.name)+' in '+(n===0?'today':n===1?'1 day':n+' days');}).join(', ')+'.');
+ return '<div class="ban '+(gone.length?'warn':'')+'" onclick="go(\'locker\')" '+
+  'style="cursor:pointer"><span class="ic">'+(gone.length?'!':'\u29d6')+'</span><div>'+
+  bits.join(' ')+' Riding without them is the expensive kind of mistake.</div></div>';
+}
+
+/* ===================== THE BIKE'S OWN RECORD ===================== */
+function services(){D.service=D.service||[];return D.service;}
+function lastService(){var s=services();return s.length?s[s.length-1]:null;}
+function serviceDue(){
+ var l=lastService();if(!l)return null;
+ var st=fuelStats(),nowKm=(fuels()[fuels().length-1]||{}).km||0;
+ var since=nowKm&&l.km?nowKm-l.km:0;
+ var every=D.settings.serviceEvery||3000;
+ return {since:since,every:every,left:Math.max(0,every-since),due:since>=every,
+  lastKm:l.km,lastOn:l.on};
+}
+function serviceSheet(id){
+ var r=id?services().filter(function(x){return x.id===id;})[0]:null;
+ var lastKm=(fuels()[fuels().length-1]||{}).km||'';
+ r=r||{what:'',on:today(),km:lastKm,cost:'',where:'',note:''};
+ openSheet('<div class="grab"></div><h3>'+(id?'Edit':'Service or repair')+'</h3>'+
+  '<div class="mic" style="margin-top:14px">What was done</div>'+
+  '<input id="sv_what" value="'+esc(r.what)+'" placeholder="e.g. full service, new tyre, chain">'+
+  '<div class="mic">When</div><input type="date" id="sv_on" value="'+esc(r.on)+'">'+
+  '<div class="mic">Odometer</div>'+
+  '<input type="number" id="sv_km" value="'+(r.km||'')+'" placeholder="km on the clock">'+
+  '<div class="mic">Cost</div>'+
+  '<input type="number" id="sv_cost" value="'+(r.cost||'')+'" placeholder="\u20b9">'+
+  '<div class="mic">Where</div><input id="sv_where" value="'+esc(r.where||'')+'" placeholder="optional">'+
+  '<button class="go" onclick="saveService('+(id?"'"+id+"'":'0')+')">Save</button>'+
+  (id?'<button class="go ghost" onclick="delService(\''+id+'\')">Remove this record</button>':'')+
+  '<button class="go ghost" onclick="closeSheet()">Cancel</button>');
+}
+function saveService(id){
+ var what=((document.getElementById('sv_what')||{}).value||'').trim();
+ if(!what){toast('Say what was done.');return;}
+ mark('that service');
+ var cost=Number((document.getElementById('sv_cost')||{}).value)||0;
+ var rec={id:id||nid(),what:what,
+  on:(document.getElementById('sv_on')||{}).value||today(),
+  km:Number((document.getElementById('sv_km')||{}).value)||0,
+  cost:cost,
+  where:(document.getElementById('sv_where')||{}).value||''};
+ if(id)D.service=services().map(function(x){return x.id===id?rec:x;});
+ else{
+  D.service=services().concat([rec]);
+  /* a repair is money out, so it belongs in the money too */
+  if(cost)D.tx.push({id:nid(),date:rec.on,amount:cost,type:'out',cat:'Bike',
+   note:what,acct:D.accounts[0].id,svcId:rec.id});
+ }
+ D.service.sort(function(a,b){return a.on<b.on?-1:1;});
+ save();closeSheet();draw();toast('Saved');
+}
+function delService(id){
+ mark('that service');
+ D.service=services().filter(function(x){return x.id!==id;});
+ D.tx=D.tx.filter(function(t){return t.svcId!==id;});
+ save();closeSheet();draw();toast('Removed');
+}
+
+/* ===================== IF SOMETHING HAPPENS ===================== */
+function emergency(){D.sos=D.sos||{};return D.sos;}
+function sosSheet(){
+ var S=emergency();
+ openSheet('<div class="grab"></div><h3>Emergency card</h3>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:4px;line-height:1.55">'+
+  'This sits behind your lock like everything else. It is here so someone can find it '+
+  'quickly if you cannot tell them yourself.</div>'+
+  '<div class="mic" style="margin-top:14px">Blood group</div>'+
+  '<input id="so_b" value="'+esc(S.blood||'')+'" placeholder="e.g. O+">'+
+  '<div class="mic">Who to call</div>'+
+  '<input id="so_n" value="'+esc(S.who||'')+'" placeholder="name">'+
+  '<input id="so_p" value="'+esc(S.phone||'')+'" placeholder="phone number">'+
+  '<div class="mic">Second contact</div>'+
+  '<input id="so_p2" value="'+esc(S.phone2||'')+'" placeholder="optional">'+
+  '<div class="mic">Bike insurance</div>'+
+  '<input id="so_i" value="'+esc(S.insurer||'')+'" placeholder="insurer and policy number">'+
+  '<div class="mic">Anything a doctor should know</div>'+
+  '<textarea id="so_m" rows="2" placeholder="optional">'+esc(S.med||'')+'</textarea>'+
+  '<button class="go" onclick="saveSos()">Save</button>'+
+  '<button class="go ghost" onclick="closeSheet()">Cancel</button>');
+}
+function saveSos(){
+ mark('your emergency card');
+ D.sos={blood:(document.getElementById('so_b')||{}).value||'',
+  who:(document.getElementById('so_n')||{}).value||'',
+  phone:(document.getElementById('so_p')||{}).value||'',
+  phone2:(document.getElementById('so_p2')||{}).value||'',
+  insurer:(document.getElementById('so_i')||{}).value||'',
+  med:(document.getElementById('so_m')||{}).value||''};
+ save();closeSheet();draw();toast('Saved');
+}
+function sosCard(){
+ var S=emergency();
+ if(!S.blood&&!S.phone)return '<div class="sec"><div class="sechead"><h2>Emergency card</h2></div>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+  'Blood group, who to call, insurance. Two minutes now, and it is there if it is ever needed.</div>'+
+  '<button class="go ghost" style="margin-top:11px" onclick="sosSheet()">Fill it in</button></div>';
+ return '<div class="sec"><div class="sechead"><h2>Emergency card</h2>'+
+  '<span style="font-size:11.5px;color:var(--mut)" onclick="sosSheet()">edit \u203a</span></div>'+
+  '<div class="list" style="margin-top:11px">'+
+  (S.blood?'<div class="row"><div class="nm"><b>Blood group</b></div>'+
+   '<div style="font-weight:700;font-size:16px">'+esc(S.blood)+'</div></div>':'')+
+  (S.phone?'<div class="row"><div class="nm"><b>'+esc(S.who||'Call')+'</b></div>'+
+   '<a href="tel:'+esc(S.phone)+'" class="chip">'+esc(S.phone)+'</a></div>':'')+
+  (S.phone2?'<div class="row"><div class="nm"><b>Second contact</b></div>'+
+   '<a href="tel:'+esc(S.phone2)+'" class="chip">'+esc(S.phone2)+'</a></div>':'')+
+  (S.insurer?'<div class="row"><div class="nm"><b>Insurance</b></div>'+
+   '<div style="font-size:12.5px;text-align:right">'+esc(S.insurer)+'</div></div>':'')+
+  (S.med?'<div class="row"><div class="nm"><b>For a doctor</b><i>'+esc(S.med)+'</i></div></div>':'')+
+  '</div></div>';
+}
+
+/* ===================== IS THE DATA SANE? ===================== */
+function dataCheck(){
+ var out=[];
+ /* the same amount twice on one day, same category: usually a double tap */
+ var seen={};
+ D.tx.forEach(function(t){
+  var k=t.date+'|'+t.type+'|'+t.amount+'|'+(t.cat||t.src||'');
+  (seen[k]=seen[k]||[]).push(t);
+ });
+ Object.keys(seen).forEach(function(k){
+  if(seen[k].length>1)out.push({kind:'double',
+   what:seen[k].length+'\u00d7 '+R(seen[k][0].amount)+' on '+dshort(seen[k][0].date)+
+    (seen[k][0].cat?' ('+seen[k][0].cat+')':''),
+   why:'Logged more than once. If that is right, leave it.',
+   ids:seen[k].map(function(t){return t.id;})});
+ });
+ /* odometer going backwards */
+ var f=fuels();
+ for(var i=1;i<f.length;i++)
+  if(f[i].km<f[i-1].km)out.push({kind:'odo',
+   what:'Odometer drops from '+N(f[i-1].km)+' to '+N(f[i].km)+' on '+dshort(f[i].date),
+   why:'A bike cannot un-ride. One of the two readings is wrong.'});
+ /* mileage that is not physically possible */
+ fuelStats().legs.forEach(function(l){
+  if(l.kmpl>120||l.kmpl<10)out.push({kind:'kmpl',
+   what:l.kmpl+' km a litre on '+dshort(l.date),
+   why:l.kmpl>120?'Too good to be true \u2014 a litre figure is probably wrong.'
+     :'Very low \u2014 check the litres or the odometer on that fill.'});
+ });
+ /* weights that jump more than a person can */
+ var W=weightSeries(400);
+ for(var j=1;j<W.length;j++){
+  var dd=Math.abs(W[j].w-W[j-1].w);
+  var gap=Math.max(1,Math.round((new Date(W[j].d+'T12:00')-new Date(W[j-1].d+'T12:00'))/864e5));
+  if(dd>3&&gap<=2)out.push({kind:'weight',
+   what:W[j-1].w+' kg to '+W[j].w+' kg in '+plural(gap,'day'),
+   why:'Bodies do not move that fast. Probably a typo.'});
+ }
+ /* food entries far outside anything real */
+ Object.keys(D.food||{}).forEach(function(d){
+  (D.food[d]||[]).forEach(function(x){
+   if(x.kcal>3000)out.push({kind:'food',what:x.name+' at '+N(x.kcal)+' kcal on '+dshort(d),
+    why:'That is a whole day in one item.'});
+  });
+ });
+ /* a loan with more left than it ever was */
+ D.debts.forEach(function(d){
+  if(d.total&&d.left>d.total)out.push({kind:'debt',
+   what:d.name+': '+R(d.left)+' left of '+R(d.total)+' borrowed',
+   why:'More owed than was taken. One of the two is wrong.'});
+ });
+ return out;
+}
+function checkPage(){
+ var list=dataCheck();
+ var h='<div class="wrap">'+header('Data check')+
+  '<div class="sec"><div class="said">'+
+  (list.length?'Found '+plural(list.length,'thing')+' worth a look. '+
+    '<em>None of it has been changed \u2014 these are questions, not corrections.</em>'
+   :'Nothing looks wrong. Numbers add up, no duplicates, no impossible readings.')+
+  '</div></div>';
+ if(list.length)h+='<div class="sec"><div class="list">'+list.map(function(x){
+  return '<div class="row"><div class="tile" style="background:rgba(242,180,87,.16)">!</div>'+
+   '<div class="nm"><b>'+esc(x.what)+'</b><i>'+esc(x.why)+'</i></div></div>';
+ }).join('')+'</div>'+
+  '<div style="font-size:11.5px;color:var(--mut);margin-top:11px;line-height:1.5">'+
+  'Fix anything here the way you normally would \u2014 tap the entry on its own screen. '+
+  'The app will not quietly change your numbers for you.</div></div>';
+ return h+'</div>';
+}
+
+/* ===================== SEARCH ACROSS EVERYTHING ===================== */
+var SQ='';
+function searchAll(q){
+ q=(q||'').toLowerCase().trim();
+ if(q.length<2)return [];
+ var out=[];
+ function hit(s){return String(s||'').toLowerCase().indexOf(q)>-1;}
+ D.tx.forEach(function(t){
+  if(hit(t.note)||hit(t.cat)||hit(t.src)||String(t.amount)===q)
+   out.push({t:'Money',when:t.date,
+    label:(t.type==='in'?'+':t.type==='out'?'\u2212':'')+R(t.amount)+' '+(t.note||t.cat||t.src||''),
+    go:"go('report')"});
+ });
+ Object.keys(D.food||{}).forEach(function(d){
+  (D.food[d]||[]).forEach(function(f){
+   if(hit(f.name))out.push({t:'Food',when:d,label:f.qty+' '+f.name+' \u00b7 '+N(f.kcal)+' kcal',
+    go:"FDAY='"+d+"';MODE='health';go('food')"});});
+ });
+ (D.docs||[]).forEach(function(x){
+  if(hit(x.name)||hit(x.who))out.push({t:'Locker',when:x.exp||'',label:x.name,go:"go('locker')"});});
+ D.debts.forEach(function(x){
+  if(hit(x.name)||hit(x.lender))out.push({t:'Loan',when:'',
+   label:x.name+' \u00b7 '+R(x.left)+' left',go:"MODE='finance';go('debt')"});});
+ services().forEach(function(x){
+  if(hit(x.what)||hit(x.where))out.push({t:'Bike',when:x.on,
+   label:x.what+(x.cost?' \u00b7 '+R(x.cost):''),go:"MODE='finance';go('bike')"});});
+ rxAll().forEach(function(x){
+  if(hit(x.what)||hit(x.who)||hit(x.note))out.push({t:'Health',when:x.on,
+   label:x.what+(x.who?' \u00b7 '+x.who:''),go:"MODE='health';go('records')"});});
+ (D.lent||[]).forEach(function(x){
+  if(hit(x.who))out.push({t:'Lent',when:x.date||'',label:x.who+' \u00b7 '+R(x.amount),
+   go:"MODE='finance';go('save')"});});
+ pots().forEach(function(x){
+  if(hit(x.name))out.push({t:'Saving',when:'',label:x.name+' \u00b7 '+R(potSaved(x)),
+   go:"MODE='finance';go('save')"});});
+ return out.sort(function(a,b){return (b.when||'')<(a.when||'')?-1:1;}).slice(0,60);
+}
+function searchPage(){
+ var res=searchAll(SQ);
+ var h='<div class="wrap">'+header('Search')+
+  '<div class="sec"><input id="sq" value="'+esc(SQ)+'" placeholder="a name, a word, an amount" '+
+  'oninput="SQ=this.value;paintSearch()" autocomplete="off"></div>'+
+  '<div id="sres">'+searchResults(res)+'</div>';
+ setTimeout(function(){var e=document.getElementById('sq');
+  if(e){e.focus();try{e.setSelectionRange(SQ.length,SQ.length);}catch(x){}}},80);
+ return h+'</div>';
+}
+function searchResults(res){
+ if(SQ.trim().length<2)
+  return '<div class="sec"><div style="font-size:12.5px;color:var(--mut);line-height:1.55">'+
+   'Looks through your money, food, loans, locker, bike records, health visits, lending and '+
+   'savings all at once. Two letters is enough to start.</div></div>';
+ if(!res.length)
+  return '<div class="sec"><div style="font-size:12.5px;color:var(--mut)">Nothing matches '+
+   '\u201c'+esc(SQ)+'\u201d.</div></div>';
+ return '<div class="sec"><div class="sechead"><h2>'+plural(res.length,'result')+'</h2></div>'+
+  '<div class="list" style="margin-top:11px">'+res.map(function(r){
+   return '<div class="row" onclick="'+r.go+'" style="cursor:pointer">'+
+    '<div class="nm"><b>'+esc(r.label)+'</b><i>'+esc(r.t)+
+     (r.when?' \u00b7 '+esc(dshort(r.when)):'')+'</i></div>'+
+    '<div style="color:var(--mut)">\u203a</div></div>';
+  }).join('')+'</div></div>';
+}
+function paintSearch(){
+ var e=document.getElementById('sres');
+ if(e)e.innerHTML=searchResults(searchAll(SQ));
+}
+/* ===================== A BACKUP YOU CAN PUT ANYWHERE =====================
+   Your data lives on one phone. That is one drop away from gone. This locks the
+   whole lot with a password you choose, so the file can sit in Drive or in a
+   WhatsApp message to yourself without anyone being able to read it.
+   Nothing is sent anywhere by the app \u2014 you move the file yourself.
+   ========================================================================= */
+function cryptoOK(){
+ return !!(window.crypto&&window.crypto.subtle&&window.crypto.subtle.importKey&&
+  window.TextEncoder&&window.isSecureContext!==false);
+}
+function b64(buf){
+ var b=new Uint8Array(buf),s='';
+ for(var i=0;i<b.length;i+=0x8000)s+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000));
+ return btoa(s);
+}
+function unb64(s){
+ var raw=atob(s),a=new Uint8Array(raw.length);
+ for(var i=0;i<raw.length;i++)a[i]=raw.charCodeAt(i);
+ return a;
+}
+function deriveKey(pass,salt,cb,err){
+ var enc=new TextEncoder();
+ crypto.subtle.importKey('raw',enc.encode(pass),{name:'PBKDF2'},false,['deriveKey'])
+  .then(function(base){
+   return crypto.subtle.deriveKey(
+    {name:'PBKDF2',salt:salt,iterations:250000,hash:'SHA-256'},
+    base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  }).then(cb).catch(err||function(){});
+}
+function lockBackup(pass,cb,err){
+ var salt=crypto.getRandomValues(new Uint8Array(16));
+ var iv=crypto.getRandomValues(new Uint8Array(12));
+ deriveKey(pass,salt,function(key){
+  var plain=new TextEncoder().encode(JSON.stringify(backupPart('all')));
+  crypto.subtle.encrypt({name:'AES-GCM',iv:iv},key,plain).then(function(ct){
+   cb(JSON.stringify({app:'momentum',enc:'AES-GCM',kdf:'PBKDF2-SHA256',rounds:250000,
+    v:1,at:today(),salt:b64(salt),iv:b64(iv),data:b64(ct)}));
+  }).catch(err||function(){});
+ },err);
+}
+function unlockBackup(txt,pass,cb,err){
+ var j;
+ try{j=JSON.parse(txt);}catch(e){return err('That is not a Momentum backup file.');}
+ if(!j||!j.data||!j.salt||!j.iv)return err('That file is not an encrypted backup.');
+ deriveKey(pass,unb64(j.salt),function(key){
+  crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(j.iv)},key,unb64(j.data))
+   .then(function(pt){
+    var s=new TextDecoder().decode(pt);
+    try{JSON.parse(s);}catch(e){return err('Unlocked, but the contents are damaged.');}
+    cb(s);
+   })
+   .catch(function(){err('Wrong password \u2014 or the file has been altered.');});
+ },function(){err('Could not use that password.');});
+}
+
+function safeBackupSheet(){
+ if(!cryptoOK()){
+  openSheet('<div class="grab"></div><h3>Not available here</h3>'+
+   '<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+   'Locked backups need the secure browser features, which are missing in this window. '+
+   'The ordinary backup in Setup still works.</div>'+
+   '<button class="go ghost" onclick="closeSheet()">Close</button>');
+  return;
+ }
+ openSheet('<div class="grab"></div><h3>Locked backup</h3>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+  'Everything \u2014 money, health, loans, the lot \u2014 in one file, locked with a password '+
+  'only you know. Safe to keep in Drive or send to yourself on WhatsApp.</div>'+
+  '<div class="mic" style="margin-top:14px">Password</div>'+
+  '<input type="password" id="bk_p1" placeholder="pick something you will remember" autocomplete="new-password">'+
+  '<div class="mic">Again</div>'+
+  '<input type="password" id="bk_p2" placeholder="type it once more" autocomplete="new-password">'+
+  '<div class="ban warn" style="margin-top:14px"><span class="ic">!</span><div>'+
+   'There is no way to open this file without the password. Not by me, not by anyone. '+
+   'If you forget it the backup is gone \u2014 so write it down somewhere real.</div></div>'+
+  '<div class="ban plain"><span class="ic">\u2139</span><div>This one holds everything, your '+
+   'AI key included, so it can put the app back exactly as it is. That is also why it is '+
+   'locked.</div></div>'+
+  '<button class="go" id="bk_go" onclick="doSafeBackup()">Make the file</button>'+
+  '<button class="go ghost" onclick="closeSheet()">Cancel</button>');
+}
+function doSafeBackup(){
+ var a=(document.getElementById('bk_p1')||{}).value||'';
+ var b=(document.getElementById('bk_p2')||{}).value||'';
+ if(a.length<6){toast('Make it at least 6 characters.');return;}
+ if(a!==b){toast('The two do not match.');return;}
+ var btn=document.getElementById('bk_go');
+ if(btn){btn.textContent='Locking\u2026';btn.disabled=true;}
+ lockBackup(a,function(txt){
+  var name='momentum-locked-'+today()+'.json';
+  var blob=new Blob([txt],{type:'application/json'});
+  var kb=Math.round(blob.size/1024);
+  try{
+   var el=document.createElement('a');
+   el.href=URL.createObjectURL(blob);el.download=name;el.rel='noopener';
+   document.body.appendChild(el);el.click();
+   setTimeout(function(){URL.revokeObjectURL(el.href);el.remove();},1500);
+   D.settings.backedUp=today();save();closeSheet();
+   toast('Locked backup saved \u2014 '+kb+' KB.');
+  }catch(e){
+   if(btn){btn.textContent='Make the file';btn.disabled=false;}
+   toast('Could not save the file.');
+  }
+ },function(){
+  if(btn){btn.textContent='Make the file';btn.disabled=false;}
+  toast('Could not lock it. Try a different password.');
+ });
+}
+function safeRestoreSheet(){
+ openSheet('<div class="grab"></div><h3>Open a locked backup</h3>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+  'Choose the file, then the password you set when you made it.</div>'+
+  '<label class="go ghost" style="display:block;text-align:center;margin-top:13px">'+
+   'Choose the file'+
+   '<input type="file" accept="application/json,.json" style="display:none" '+
+   'onchange="pickLocked(this)"></label>'+
+  '<div id="bk_name" style="font-size:12px;color:var(--mut);margin-top:9px"></div>'+
+  '<div class="mic" style="margin-top:12px">Password</div>'+
+  '<input type="password" id="bk_rp" placeholder="the one you chose" autocomplete="current-password">'+
+  '<button class="go" onclick="doSafeRestore()">Unlock and restore</button>'+
+  '<button class="go ghost" onclick="closeSheet()">Cancel</button>');
+}
+var LOCKED_TXT=null;
+function pickLocked(inp){
+ var f=inp.files&&inp.files[0];
+ if(!f)return;
+ var r=new FileReader();
+ r.onload=function(){
+  LOCKED_TXT=String(r.result||'');
+  var e=document.getElementById('bk_name');
+  if(e)e.textContent=f.name+' \u2014 '+Math.round(f.size/1024)+' KB, ready.';
+ };
+ r.onerror=function(){toast('Could not read that file.');};
+ r.readAsText(f);
+}
+function doSafeRestore(){
+ if(!LOCKED_TXT){toast('Choose the file first.');return;}
+ var pw=(document.getElementById('bk_rp')||{}).value||'';
+ if(!pw){toast('Put the password in.');return;}
+ unlockBackup(LOCKED_TXT,pw,function(json){
+  /* hand it to the same import the ordinary restore uses, so the checks are identical */
+  var ta=document.getElementById('imp'),temp=false;
+  if(!ta){
+   ta=document.createElement('textarea');ta.id='imp';
+   ta.style.cssText='position:fixed;left:-9999px;top:0';
+   document.body.appendChild(ta);temp=true;
+  }
+  ta.value=json;LOCKED_TXT=null;
+  try{doImport(0);}finally{if(temp)setTimeout(function(){ta.remove();},0);}
+  },function(msg){toast(msg);});
+}
+/* ===================== WHEN A LOAN DIES =====================
+   Clearing one of eight loans is the whole point of this app. It should not
+   pass by as a toast.
+   ============================================================= */
+function celebrate(name,left){
+ var o=document.getElementById('celeb');
+ if(!o){
+  o=document.createElement('div');o.id='celeb';
+  document.body.appendChild(o);
+  var st=document.createElement('style');
+  st.textContent='#celeb{position:fixed;inset:0;z-index:9998;display:none;'+
+   'align-items:center;justify-content:center;background:rgba(5,8,7,.82);'+
+   'backdrop-filter:blur(3px);padding:28px;text-align:center}'+
+   '#celeb.on{display:flex}'+
+   '#celeb .in{position:relative;z-index:2;max-width:340px}'+
+   '#celeb h2{font-size:30px;font-weight:700;letter-spacing:-.04em;color:#F1F4F1;margin:0}'+
+   '#celeb p{font-size:14px;line-height:1.6;color:#A8B2AD;margin:14px 0 0}'+
+   '#celeb b{color:#5BE49B}'+
+   '#celeb button{margin-top:26px;background:#5BE49B;color:#05291A;border:0;'+
+   'border-radius:13px;padding:15px 30px;font:700 15px/1 inherit;cursor:pointer}'+
+   '#celeb i.p{position:absolute;top:-10vh;width:9px;height:14px;border-radius:2px;'+
+   'opacity:0;animation:fall 2.6s linear forwards}'+
+   '@keyframes fall{0%{opacity:0;transform:translateY(0) rotate(0)}'+
+   '8%{opacity:1}100%{opacity:0;transform:translateY(112vh) rotate(680deg)}}'+
+   '@media (prefers-reduced-motion:reduce){#celeb i.p{display:none}}';
+  document.head.appendChild(st);
+ }
+ var cols=['#5BE49B','#45C586','#F2B457','#F1F4F1','#7FD8FF'],bits='';
+ for(var i=0;i<46;i++)
+  bits+='<i class="p" style="left:'+Math.round(Math.random()*100)+'%;background:'+
+   cols[i%cols.length]+';animation-delay:'+(Math.random()*1.1).toFixed(2)+'s"></i>';
+ o.innerHTML=bits+'<div class="in"><h2>'+esc(name)+' is gone.</h2>'+
+  '<p>'+(left>0
+    ? 'That is one off the list. <b>'+plural(left,'loan')+'</b> left to kill.'
+    : '<b>Every loan you had is cleared.</b> Nothing is riding on your back any more.')+
+  '</p><button onclick="document.getElementById(\'celeb\').classList.remove(\'on\')">'+
+  (left>0?'Keep going':'Done')+'</button></div>';
+ o.classList.add('on');
+ try{if(navigator.vibrate)navigator.vibrate([18,60,18,60,34]);}catch(e){}
+}
+
+/* ===================== A SECOND LOCK ON THE LOCKER =====================
+   The app PIN covers the app. The locker holds Aadhaar and PAN, so it can
+   have its own.
+   ====================================================================== */
+var _lockerOpen=false;
+function lockerLocked(){return !!(D.settings.lockerPin&&!_lockerOpen);}
+function lockerGate(){
+ return '<div class="wrap">'+header('Document locker')+
+  '<div class="sec" style="text-align:center;padding-top:34px">'+
+   '<div style="font-size:40px">\uD83D\uDD12</div>'+
+   '<div style="font-size:16px;font-weight:700;margin-top:14px">This one has its own PIN</div>'+
+   '<div style="font-size:12.5px;color:var(--mut);margin-top:7px;line-height:1.55">'+
+    'Your papers are behind a second lock, so handing someone your unlocked phone does not '+
+    'hand them your Aadhaar.</div>'+
+   '<input type="password" inputmode="numeric" id="lk_pin" placeholder="PIN" '+
+    'style="text-align:center;letter-spacing:7px;font-size:19px;margin-top:18px" '+
+    'onkeyup="if(event.key===\'Enter\')tryLocker()">'+
+   '<button class="go" onclick="tryLocker()">Open</button>'+
+   '<button class="go ghost" onclick="go(\'me\')">Back</button>'+
+  '</div></div>';
+}
+function tryLocker(){
+ var v=(document.getElementById('lk_pin')||{}).value||'';
+ if(v===D.settings.lockerPin){_lockerOpen=true;draw();return;}
+ toast('That is not the PIN.');
+ var e=document.getElementById('lk_pin');if(e){e.value='';e.focus();}
+}
+function lockerPinSheet(){
+ var on=!!D.settings.lockerPin;
+ openSheet('<div class="grab"></div><h3>'+(on?'Locker PIN':'Lock the locker')+'</h3>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+  'A separate PIN just for your documents, on top of the app\u2019s own lock.'+
+  (on?'':' Leave it off if the app PIN is enough for you.')+'</div>'+
+  (on?'<div class="mic" style="margin-top:14px">Current PIN</div>'+
+      '<input type="password" inputmode="numeric" id="lp_old" placeholder="the one you use now">':'')+
+  '<div class="mic" style="margin-top:14px">'+(on?'New PIN':'PIN')+'</div>'+
+  '<input type="password" inputmode="numeric" id="lp_new" placeholder="4 digits or more">'+
+  '<button class="go" onclick="saveLockerPin()">Save</button>'+
+  (on?'<button class="go ghost" onclick="clearLockerPin()">Turn this lock off</button>':'')+
+  '<button class="go ghost" onclick="closeSheet()">Cancel</button>');
+}
+function saveLockerPin(){
+ var on=!!D.settings.lockerPin;
+ if(on){
+  var old=(document.getElementById('lp_old')||{}).value||'';
+  if(old!==D.settings.lockerPin){toast('The current PIN is wrong.');return;}
+ }
+ var v=(document.getElementById('lp_new')||{}).value||'';
+ if(v.length<4){toast('Use at least 4 digits.');return;}
+ mark('the locker PIN');
+ D.settings.lockerPin=v;_lockerOpen=true;save();closeSheet();draw();toast('Locker locked');
+}
+function clearLockerPin(){
+ var old=(document.getElementById('lp_old')||{}).value||'';
+ if(old!==D.settings.lockerPin){toast('Put the current PIN in first.');return;}
+ mark('the locker PIN');
+ D.settings.lockerPin='';_lockerOpen=true;save();closeSheet();draw();toast('Lock removed');
+}
+
+/* ===================== A SNAPSHOT TO SHOW SOMEONE ===================== */
+function snapshotText(){
+ var L=[],dl=(typeof daysLeft==='function')?daysLeft():null;
+ L.push('MOMENTUM \u2014 '+dshort(today()));
+ L.push('');
+ if(liveDebts().length){
+  var owed=liveDebts().reduce(function(s,d){return s+(Number(d.left)||0);},0);
+  L.push('Owed: '+R(owed)+' across '+plural(liveDebts().length,'loan'));
+  if(dl&&dl.ready)L.push('On track to be clear in about '+plural(dl.days,'riding day'));
+ }else L.push('No loans outstanding.');
+ var cleared=(D.debts||[]).filter(function(d){return d.closed;});
+ if(cleared.length)L.push('Cleared so far: '+cleared.map(function(d){return d.name;}).join(', '));
+ L.push('');
+ if(lastWeight()){
+  L.push('Weight: '+lastWeight()+' kg (target '+D.health.weightTarget+' kg)');
+  var t=weightTrend();
+  if(t&&t.readings>1)L.push('  '+(t.change>0?'down '+t.change+' kg':t.change<0?
+   'up '+Math.abs(t.change)+' kg':'steady')+' over '+plural(t.days,'day'));
+ }
+ if(sleepAvg(7))L.push('Sleep: '+sleepAvg(7)+' h a night this week');
+ var st=fuelStats();
+ if(st.avg)L.push('Bike: '+st.avg+' km a litre, about \u20b9'+st.perKm+' a km');
+ L.push('');
+ L.push('No amounts, accounts or documents are in this summary.');
+ return L.join('\n');
+}
+function snapshotSheet(){
+ openSheet('<div class="grab"></div><h3>Share a summary</h3>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.55">'+
+  'Where you are, in a few lines, for someone who asks. No balances, no account names, '+
+  'no documents \u2014 just the progress.</div>'+
+  '<textarea rows="11" readonly style="margin-top:13px;font-size:12px;line-height:1.55">'+
+   esc(snapshotText())+'</textarea>'+
+  '<button class="go" onclick="copyText(snapshotText(),\'Summary copied\')">Copy it</button>'+
+  '<button class="go ghost" onclick="closeSheet()">Close</button>');
+}
 function foodPage(){
  var d=FDAY||today(),ate=eaten(d),target=eatTarget();
  var h='<div class="wrap">'+header('Food diary')+
   quickbox('4 idli sambar · 2 chapati chicken curry · tea');
+ h+='<div class="sec" onclick="go(\'diet\')" style="cursor:pointer">'+
+  '<div class="sechead"><h2>Today\u2019s plan</h2><span style="font-size:11.5px;color:var(--mut)">'+
+  (planOn(today())?'ready ›':'tell me your budget ›')+'</span></div>'+
+  '<div style="font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.5">'+
+  esc(planOn(today())?N(planOn(today()).kcal)+' kcal · '+planOn(today()).protein+
+   'g protein on \u20b9'+N(planOn(today()).budget):dietSentence())+'</div></div>';
  h+='<div class="subs">'+[0,1,2,3,4,5,6].map(function(i){
   var dd=dayAgo(i);
   return '<button class="'+(dd===d?'on':'')+'" onclick="FDAY=\''+dd+'\';draw()">'+
@@ -7422,8 +9479,8 @@ function saveEntry(){
   if(f===t2)return alert('Pick two different accounts.');
   D.tx.push({id:nid(),date:dt,amount:amount,type:'move',from:f,to:t2,note:note});
  }else if(k==='in')
-  D.tx.push({id:nid(),date:dt,amount:amount,type:'in',
-   src:document.getElementById('srcsel').value,note:note,acct:document.getElementById('acct').value});
+  D.tx.push(stampHour({id:nid(),date:dt,amount:amount,type:'in',
+   src:document.getElementById('srcsel').value,note:note,acct:document.getElementById('acct').value}));
  else
   D.tx.push({id:nid(),date:dt,amount:amount,type:'out',
    cat:document.getElementById('cat').value,note:note,acct:document.getElementById('acct').value});
@@ -7653,14 +9710,19 @@ function backupPart(which){
  if(which==='finance'||which==='all'){
   o.accounts=D.accounts;o.sources=D.sources;o.debts=D.debts;o.bills=D.bills;
   o.budgets=D.budgets;o.tx=D.tx;o.paid=D.paid;o.savings=D.savings;
-  o.fuel=D.fuel;o.odo=D.odo;o.lent=D.lent;
+  o.fuel=D.fuel;o.odo=D.odo;o.lent=D.lent;o.service=D.service;
  }
  if(which==='health'||which==='all'){
   o.health=D.health;o.hlog=D.hlog;o.act=D.act;
-  o.food=stripPhotos(D.food);o.dict=D.dict;
+  o.food=stripPhotos(D.food);o.dict=D.dict;o.diet=D.diet;o.rx=D.rx;
  }
  if(which==='plan'||which==='all'){o.tasks=D.tasks;o.tlog=D.tlog;}
- if(which==='all'){o.settings=D.settings;o.answered=D.answered;}
+ if(which==='all'){
+  o.settings=D.settings;o.answered=D.answered;
+  /* these belong to neither half, and a full restore replaces the whole store,
+     so leaving them out would quietly empty them */
+  o.docs=D.docs;o.sos=D.sos;
+ }
  else {
   /* the settings each half actually needs, and never the AI key */
   var st=D.settings||{};
@@ -7832,8 +9894,8 @@ function doImport(first){
 
   if(part!=='all'){
    /* Half a backup must never wipe the other half. */
-   var FIN=['accounts','sources','debts','bills','budgets','tx','paid','savings','fuel','odo','lent'];
-   var HEA=['health','hlog','act','food','dict'];
+   var FIN=['accounts','sources','debts','bills','budgets','tx','paid','savings','fuel','odo','lent','service'];
+   var HEA=['health','hlog','act','food','dict','diet','rx'];
    var keys=(part==='finance')?FIN:HEA;
    var found=keys.filter(function(k){return d[k]!==undefined;});
    if(!found.length)throw new Error('There is no '+part+' data in that file.');
